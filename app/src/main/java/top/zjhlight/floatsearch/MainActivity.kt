@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import androidx.core.content.edit
 
 @Composable
 fun MainScreen(
@@ -97,16 +98,43 @@ class MainActivity : ComponentActivity() {
             // 用 Compose 内部的状态管理来驱动界面的文本刷新
             var tikuStatusText by remember { mutableStateOf("⚠️ 当前未导入题库，请先选择题库文件") }
 
-            // ✨ 在 Compose 内部优雅地注册文件选择器回调
+// 🌟 新增：在刚打开主界面时，自动去冷存储里检查有没有历史导入记录
+            LaunchedEffect(Unit) {
+                val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
+                val savedUriStr = prefs.getString("LAST_TIKU_URI", null)
+                if (savedUriStr != null) {
+                    val uri = savedUriStr.toUri()
+                    val fileName = uri.lastPathSegment?.substringAfterLast("/") ?: "历史题库.txt"
+                    tikuStatusText = "✅ 已自动加载历史题库：$fileName"
+                    // 更新 Activity 内部的变量，确保不点击按钮直接启动时也能带过去
+                    selectedTikuUri = uri
+                }
+            }
+
+// ✨ 修改文件选择器回调
             val filePickerLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.GetContent()
+                contract = ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
                     selectedTikuUri = uri
-                    // 提取文件名展示到界面上
                     val fileName = uri.lastPathSegment?.substringAfterLast("/") ?: "tiku.txt"
-                    tikuStatusText = "✅ 已加载题库：$fileName"
-                    Toast.makeText(this, "题库加载成功", Toast.LENGTH_SHORT).show()
+
+                    try {
+                        // 🌟 核心魔法：向安卓系统申请对该文件的永久、跨重启的读取权限
+                        val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        contentResolver.takePersistableUriPermission(uri, takeFlags)
+
+                        tikuStatusText = "✅ 已加载题库：$fileName"
+
+                        // 正常的持久化路径保存
+                        val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
+                        prefs.edit().putString("LAST_TIKU_URI", uri.toString()).apply()
+
+                        Toast.makeText(this, "题库加载成功并已永久锁定", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        Toast.makeText(this, "权限锁定失败: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
 
@@ -133,9 +161,10 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     MainScreen(
                         tikuFileName = tikuStatusText,
+                        // 找到原本的 onPickTikuFile 触发地方，改成传入常见的文本/任意类型数组
                         onPickTikuFile = {
-                            // 唤起系统文件选择器
-                            filePickerLauncher.launch("*/*")
+                            // 唤起现代文档选择器，过滤选择任意类型的文件
+                            filePickerLauncher.launch(arrayOf("*/*"))
                         },
                         onCheckOverlayPermission = {
                             if (!Settings.canDrawOverlays(this@MainActivity)) {

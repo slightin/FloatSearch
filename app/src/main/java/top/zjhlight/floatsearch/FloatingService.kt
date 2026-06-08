@@ -138,6 +138,15 @@ class FloatingService : Service() {
     private fun loadQuestionBank(uri: Uri) {
         try {
             questionBank.clear()
+
+            // 🌟 核心加固：告知系统我们要用刚才申请好的“持久化出入证”来提取数据流
+            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+            try {
+                contentResolver.takePersistableUriPermission(uri, takeFlags)
+            } catch (e: Exception) {
+                // 如果 MainActivity 已经成功拿过，这里可能会抛异常，直接捕获即可，不影响使用
+            }
+
             contentResolver.openInputStream(uri)?.use { inputStream ->
                 BufferedReader(InputStreamReader(inputStream)).use { reader ->
                     var line: String?
@@ -276,7 +285,7 @@ class FloatingService : Service() {
                     resultTextView?.visibility = View.GONE
                     searchButton.visibility = View.GONE
                     closeButton.visibility = View.GONE
-                    text = "睁眼"
+                    text = ""
                     setTextColor(android.graphics.Color.GREEN)
                 } else {
                     // 展开状态
@@ -406,12 +415,12 @@ class FloatingService : Service() {
             val ans = bestMatchQuestion.ans.uppercase().trim()
             val options = bestMatchQuestion.a
 
-            sb.append("💡 题型: ")
-            when {
-                options.size == 2 && (options.contains("对") || options.contains("错") || options.contains("正确") || options.contains("错误")) -> sb.append("【判断题】\n")
-                ans.length > 1 -> sb.append("【多选题】\n")
-                else -> sb.append("【单选题】\n")
-            }
+//            sb.append("💡 题型: ")
+//            when {
+//                options.size == 2 && (options.contains("对") || options.contains("错") || options.contains("正确") || options.contains("错误")) -> sb.append("【判断题】\n")
+//                ans.length > 1 -> sb.append("【多选题】\n")
+//                else -> sb.append("【单选题】\n")
+//            }
 
             sb.append("🔥 正确答案: ").append(ans).append("\n")
             sb.append("------------------------\n")
@@ -419,9 +428,9 @@ class FloatingService : Service() {
             for (i in options.indices) {
                 val optionLetter = ('A' + i).toString()
                 if (ans.contains(optionLetter)) {
-                    sb.append("⭐ [").append(optionLetter).append("] ").append(options[i]).append(" ✔️\n")
+                    sb.append(" [").append(optionLetter).append("] ").append(options[i]).append(" ⭐\n")
                 } else {
-                    sb.append("   [").append(optionLetter).append("] ").append(options[i]).append("\n")
+                    sb.append(" [").append(optionLetter).append("] ").append(options[i]).append("\n")
                 }
             }
 
