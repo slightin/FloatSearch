@@ -40,6 +40,21 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 @Composable
 fun MainScreen(
@@ -100,16 +115,6 @@ fun MainScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE) }
 
-// 🎨 豪华 16 色高颜值调色盘数据
-    val colorPalette = listOf(
-        // 第一排：高级背景色系列（含半透明度和纯色）
-        "#CC000000" to "曜石黑(透)", "#CC1A237E" to "科技蓝(透)", "#CC1B5E20" to "森林绿(透)", "#CCB71C1C" to "玛瑙红(透)",
-        "#FF212121" to "极客灰(实)", "#FF0D47A1" to "深海蓝(实)", "#FF111111" to "纯粹黑(实)", "#FFF5F5F5" to "优雅白(实)",
-        // 第二排：高亮文字/图标颜色系列
-        "#FFFFFF" to "象牙白",     "#00FF00" to "荧光绿",     "#FFD700" to "琥珀金",     "#00FFFF" to "冰晶蓝",
-        "#FF4081" to "芭比粉",     "#FF5722" to "活力橙",     "#9C27B0" to "迷幻紫",     "#333333" to "磨砂黑"
-    )
-
 // 临时记录用户在弹窗里点选的当前颜色（用于加个边框高亮视觉反馈）
     var currentBgByPrefs by remember { mutableStateOf(prefs.getString("FLOAT_BG_COLOR", "#CC000000")) }
     var currentTextByPrefs by remember { mutableStateOf(prefs.getString("FLOAT_TEXT_COLOR", "#FFFFFF")) }
@@ -129,71 +134,224 @@ fun MainScreen(
 
         // 2. 调色盘自定义弹窗
         if (showSettingsDialog) {
+            // 捞取当前本地存储的默认颜色，作为取色盘的初始定位指针
+            val initialBgHex = prefs.getString("FLOAT_BG_COLOR", "#CC000000") ?: "#CC000000"
+            val initialTextHex = prefs.getString("FLOAT_TEXT_COLOR", "#FFFFFF") ?: "#FFFFFF"
+
+            var pickedBgColor by remember { mutableStateOf(Color(android.graphics.Color.parseColor(initialBgHex))) }
+            var pickedTextColor by remember { mutableStateOf(Color(android.graphics.Color.parseColor(initialTextHex))) }
+
+            // 控制当前是在挑背景色还是在挑文字颜色
+            var isConfiguringBackground by remember { mutableStateOf(true) }
+
             AlertDialog(
                 onDismissRequest = { showSettingsDialog = false },
-                title = { Text("🎨 悬浮窗个性化调色盘", style = MaterialTheme.typography.titleMedium) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-
-                        // ─── 背景色色盘 ───
-                        Text("💡 点击指定：悬浮窗背景色", style = MaterialTheme.typography.titleSmall)
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(4),
-                            modifier = Modifier.height(100.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                title = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        TextButton(
+                            onClick = { isConfiguringBackground = true },
+                            colors = ButtonDefaults.textButtonColors(contentColor = if(isConfiguringBackground) MaterialTheme.colorScheme.primary else Color.Gray)
                         ) {
-                            items(colorPalette.take(8)) { (hex, name) ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .background(Color(android.graphics.Color.parseColor(hex)), RoundedCornerShape(8.dp))
-                                        .border(
-                                            border = if (currentBgByPrefs == hex) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else BorderStroke(0.dp, Color.Transparent),
-                                            shape = RoundedCornerShape(8.dp)
-                                        )
-                                        .clickable {
-                                            currentBgByPrefs = hex
-                                            prefs.edit().putString("FLOAT_BG_COLOR", hex).apply() // 持久化
-                                        }
-                                )
-                            }
+                            Text("🌌 悬浮窗背景", style = MaterialTheme.typography.titleMedium)
                         }
-
-                        // ─── 文字高亮色盘 ───
-                        Text("✍️ 点击指定：文字与图标高亮色", style = MaterialTheme.typography.titleSmall)
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(4),
-                            modifier = Modifier.height(100.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        TextButton(
+                            onClick = { isConfiguringBackground = false },
+                            colors = ButtonDefaults.textButtonColors(contentColor = if(!isConfiguringBackground) MaterialTheme.colorScheme.primary else Color.Gray)
                         ) {
-                            items(colorPalette.takeLast(8)) { (hex, name) ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .background(Color(android.graphics.Color.parseColor(hex)), CircleShape)
-                                        .border(
-                                            border = if (currentTextByPrefs == hex) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else BorderStroke(0.dp, Color.Transparent),
-                                            shape = CircleShape
-                                        )
-                                        .clickable {
-                                            currentTextByPrefs = hex
-                                            prefs.edit().putString("FLOAT_TEXT_COLOR", hex).apply() // 持久化
-                                        }
-                                )
-                            }
+                            Text("✍️ 文字/图标", style = MaterialTheme.typography.titleMedium)
                         }
                     }
                 },
+                text = {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isConfiguringBackground) {
+                            // ── 调节背景 ──
+                            Text("滑动圆盘点选悬浮窗底色", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                            ColorWheel(
+                                currentColor = pickedBgColor,
+                                onColorChanged = { pickedBgColor = it },
+                                modifier = Modifier.size(200.dp)
+                            )
+                            AlphaSlider(
+                                currentColor = pickedBgColor,
+                                onColorChanged = { pickedBgColor = it }
+                            )
+                        } else {
+                            // ── 调节文字 ──
+                            Text("滑动圆盘点选文本及图标高亮色", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                            ColorWheel(
+                                currentColor = pickedTextColor,
+                                onColorChanged = { pickedTextColor = it },
+                                modifier = Modifier.size(200.dp)
+                            )
+                            AlphaSlider(
+                                currentColor = pickedTextColor,
+                                onColorChanged = { pickedTextColor = it }
+                            )
+                        }
+
+                        // 预览小挂件：让用户直接看搭配效果
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(45.dp)
+                                .background(pickedBgColor, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("实时预览效果文字 👁️", color = pickedTextColor, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSettingsDialog = false }) { Text("取消") }
+                },
                 confirmButton = {
-                    Button(onClick = { showSettingsDialog = false }) {
-                        Text("保存并在下次启动时生效")
+                    Button(
+                        onClick = {
+                            // 🌟 核心：toArgb() 会自动保留滑块拉出来的透明度，%08X 会完美输出包含 Alpha 的 8 位 Hex 字符串
+                            val bgHex = String.format("#%08X", pickedBgColor.toArgb())
+                            val textHex = String.format("#%08X", pickedTextColor.toArgb())
+
+                            prefs.edit()
+                                .putString("FLOAT_BG_COLOR", bgHex)
+                                .putString("FLOAT_TEXT_COLOR", textHex)
+                                .apply()
+
+                            showSettingsDialog = false
+                        }
+                    ) {
+                        Text("确认并应用")
                     }
                 }
             )
         }
     }
+}
+
+@Composable
+fun ColorWheel(
+    currentColor: Color,
+    onColorChanged: (Color) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var hsv by remember {
+        val array = FloatArray(3)
+        android.graphics.Color.colorToHSV(currentColor.toArgb(), array)
+        mutableStateOf(array)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.aspectRatio(1f),
+        contentAlignment = Alignment.Center
+    ) {
+        val radius = constraints.maxWidth / 2f
+
+        // 计算当前颜色在圆盘中的位置中心点
+        val angle = Math.toRadians(hsv[0].toDouble())
+        val r = hsv[1] * radius
+        var pointerOffset by remember(currentColor) {
+            mutableStateOf(
+                Offset(
+                    x = radius + (r * cos(angle)).toFloat(),
+                    y = radius + (r * sin(angle)).toFloat()
+                )
+            )
+        }
+
+        fun updateColorFromOffset(offset: Offset) {
+            val dx = offset.x - radius
+            val dy = offset.y - radius
+            val distance = sqrt(dx * dx + dy * dy).coerceAtMost(radius)
+            val newAngle = (Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 360) % 360
+            val saturation = distance / radius
+
+            hsv = floatArrayOf(newAngle.toFloat(), saturation, hsv[2])
+            onColorChanged(Color(android.graphics.Color.HSVToColor(hsv)))
+            pointerOffset = Offset(
+                x = radius + (distance * cos(Math.toRadians(newAngle))).toFloat(),
+                y = radius + (distance * sin(Math.toRadians(newAngle))).toFloat()
+            )
+        }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures { offset -> updateColorFromOffset(offset) }
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        updateColorFromOffset(change.position)
+                    }
+                }
+        ) {
+            // 绘制 HSV 渐变圆盘
+            val colors = (0..360 step 2).map {
+                Color(android.graphics.Color.HSVToColor(floatArrayOf(it.toFloat(), 1f, hsv[2])))
+            }
+            drawCircle(brush = Brush.sweepGradient(colors, center = Offset(radius, radius)))
+            drawCircle(brush = Brush.radialGradient(listOf(Color.White, Color.Transparent), center = Offset(radius, radius), radius = radius))
+
+            // 绘制白色小摇杆中心指示器（你截图里的那个白点）
+            drawCircle(
+                color = Color.White,
+                radius = 12.dp.toPx(),
+                center = pointerOffset
+            )
+            drawCircle(
+                color = Color.Gray,
+                radius = 12.dp.toPx(),
+                center = pointerOffset,
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
+    }
+}
+
+// 🎨 核心组件 2：亮度调节滑块 (你截图下方的长条)
+@Composable
+fun AlphaSlider(
+    currentColor: Color,
+    onColorChanged: (Color) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // 利用 Slider 调整 Color 的 alpha 值 (0f 是全透明，1f 是完全不透明)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("透明度", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+
+        Slider(
+            value = currentColor.alpha,
+            onValueChange = { alphaValue ->
+                // 保持原颜色的 RGB 不变，只对 Alpha 换血
+                onColorChanged(currentColor.copy(alpha = alphaValue))
+            },
+            valueRange = 0f..1f,
+            modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = currentColor.copy(alpha = 1f) // 轨道显示不透明的纯色
+            )
+        )
+    }
+}
+
+// 辅助转换扩展函数
+fun Color.toArgb(): Int {
+    return android.graphics.Color.argb(
+        (this.alpha * 255).toInt(),
+        (this.red * 255).toInt(),
+        (this.green * 255).toInt(),
+        (this.blue * 255).toInt()
+    )
 }
 
 class MainActivity : ComponentActivity() {
