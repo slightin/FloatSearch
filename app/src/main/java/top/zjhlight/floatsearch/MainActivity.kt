@@ -27,6 +27,19 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.core.content.edit
 import androidx.core.content.IntentCompat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 @Composable
 fun MainScreen(
@@ -83,6 +96,104 @@ fun MainScreen(
             Text(text = "第三步：🚀 开启悬浮窗搜题服务", fontSize = 15.sp)
         }
     }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE) }
+
+// 🎨 豪华 16 色高颜值调色盘数据
+    val colorPalette = listOf(
+        // 第一排：高级背景色系列（含半透明度和纯色）
+        "#CC000000" to "曜石黑(透)", "#CC1A237E" to "科技蓝(透)", "#CC1B5E20" to "森林绿(透)", "#CCB71C1C" to "玛瑙红(透)",
+        "#FF212121" to "极客灰(实)", "#FF0D47A1" to "深海蓝(实)", "#FF111111" to "纯粹黑(实)", "#FFF5F5F5" to "优雅白(实)",
+        // 第二排：高亮文字/图标颜色系列
+        "#FFFFFF" to "象牙白",     "#00FF00" to "荧光绿",     "#FFD700" to "琥珀金",     "#00FFFF" to "冰晶蓝",
+        "#FF4081" to "芭比粉",     "#FF5722" to "活力橙",     "#9C27B0" to "迷幻紫",     "#333333" to "磨砂黑"
+    )
+
+// 临时记录用户在弹窗里点选的当前颜色（用于加个边框高亮视觉反馈）
+    var currentBgByPrefs by remember { mutableStateOf(prefs.getString("FLOAT_BG_COLOR", "#CC000000")) }
+    var currentTextByPrefs by remember { mutableStateOf(prefs.getString("FLOAT_TEXT_COLOR", "#FFFFFF")) }
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.BottomEnd // 锁死在右下角
+    ) {
+        // 1. 设置悬浮按钮
+        FloatingActionButton(
+            onClick = { showSettingsDialog = true },
+            modifier = Modifier.padding(16.dp),
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Icon(Icons.Default.Settings, contentDescription = "设置")
+        }
+
+        // 2. 调色盘自定义弹窗
+        if (showSettingsDialog) {
+            AlertDialog(
+                onDismissRequest = { showSettingsDialog = false },
+                title = { Text("🎨 悬浮窗个性化调色盘", style = MaterialTheme.typography.titleMedium) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+
+                        // ─── 背景色色盘 ───
+                        Text("💡 点击指定：悬浮窗背景色", style = MaterialTheme.typography.titleSmall)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            modifier = Modifier.height(100.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(colorPalette.take(8)) { (hex, name) ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .background(Color(android.graphics.Color.parseColor(hex)), RoundedCornerShape(8.dp))
+                                        .border(
+                                            border = if (currentBgByPrefs == hex) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else BorderStroke(0.dp, Color.Transparent),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            currentBgByPrefs = hex
+                                            prefs.edit().putString("FLOAT_BG_COLOR", hex).apply() // 持久化
+                                        }
+                                )
+                            }
+                        }
+
+                        // ─── 文字高亮色盘 ───
+                        Text("✍️ 点击指定：文字与图标高亮色", style = MaterialTheme.typography.titleSmall)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            modifier = Modifier.height(100.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(colorPalette.takeLast(8)) { (hex, name) ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .background(Color(android.graphics.Color.parseColor(hex)), CircleShape)
+                                        .border(
+                                            border = if (currentTextByPrefs == hex) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else BorderStroke(0.dp, Color.Transparent),
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            currentTextByPrefs = hex
+                                            prefs.edit().putString("FLOAT_TEXT_COLOR", hex).apply() // 持久化
+                                        }
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = { showSettingsDialog = false }) {
+                        Text("保存并在下次启动时生效")
+                    }
+                }
+            )
+        }
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -133,7 +244,7 @@ class MainActivity : ComponentActivity() {
 
                             // 记录到冷存储
                             val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
-                            prefs.edit().putString("LAST_TIKU_URI", uri.toString()).apply()
+                            prefs.edit { putString("LAST_TIKU_URI", uri.toString()) }
                         } catch (e: Exception) {
                             e.printStackTrace()
                         }
@@ -240,7 +351,7 @@ class MainActivity : ComponentActivity() {
 
                     // 写入持久化冷存储
                     val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
-                    prefs.edit().putString("LAST_TIKU_URI", fileUri.toString()).apply()
+                    prefs.edit { putString("LAST_TIKU_URI", fileUri.toString()) }
 
                     // 如果有界面变量，也可以在这里更新
                     // selectedTikuUri = fileUri

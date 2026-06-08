@@ -66,6 +66,7 @@ class FloatingService : Service() {
 
     // 内存题库缓存
     private val questionBank = mutableListOf<Question>()
+    private var isWindowLayerCreated = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -95,6 +96,17 @@ class FloatingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 🌟 1. 无论是不是重复启动，只要传了新题库 URI，就立刻加载更新（不受录屏限制限制）
+        val fileUriString = intent?.getStringExtra("TIKU_URI")
+        if (fileUriString != null) {
+            try {
+                loadQuestionBank(fileUriString.toUri())
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        // 捞取录屏所需的 Intent 数据
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra("SCREEN_CAPTURE_INTENT", Intent::class.java)
         } else {
@@ -102,36 +114,41 @@ class FloatingService : Service() {
             intent?.getParcelableExtra("SCREEN_CAPTURE_INTENT")
         }
 
-        val fileUriString = intent?.getStringExtra("TIKU_URI")
-        if (fileUriString != null) {
-            loadQuestionBank(fileUriString.toUri())
-        }
-
+        // 🌟 2. 核心防线：只有在第一次启动、媒体投影处于未初始化（null）状态时，才允许建立录屏通道和悬浮窗
         if (resultData != null && mediaProjection == null) {
-            val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val mp = mpManager.getMediaProjection(Activity.RESULT_OK, resultData)
-            mediaProjection = mp
+            try {
+                val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                val mp = mpManager.getMediaProjection(Activity.RESULT_OK, resultData)
+                mediaProjection = mp
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 mp?.registerCallback(object : MediaProjection.Callback() {
                     override fun onStop() {
                         super.onStop()
                         stopSelf()
                     }
                 }, mainHandler)
+
+                updateServiceToMediaProjection()
+
+                imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
+                virtualDisplay = mp?.createVirtualDisplay(
+                    "ScreenCapture", screenWidth, screenHeight, screenDensity,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    imageReader.surface, null, null
+                )
+
+                // 🌟 3. 生产并初始化所有的原生 View 组件（此时 lateinit 变量 searchButton 等被安全赋值）
+                showFloatingWindow()
+
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
-
-            updateServiceToMediaProjection()
-
-            imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
-            virtualDisplay = mp?.createVirtualDisplay(
-                "ScreenCapture", screenWidth, screenHeight, screenDensity,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader.surface, null, null
-            )
-
-            showFloatingWindow()
+        } else {
+            // 🌟 4. 如果悬浮窗和录屏早已健在（mediaProjection != null），说明这次进入是由于用户在主界面改了颜色、或者触发了其他动作。
+            // 我们安全地绕过录屏初始化，只帮它把持久化色盘里的新衣服穿上，完美实现“下次启动或即时重绘生效”！
+            applyCustomColors()
         }
+
         return START_NOT_STICKY
     }
 
@@ -247,6 +264,10 @@ class FloatingService : Service() {
 
     private var isMinimized = false
 
+    // 🌟 先创建三个按钮的声明，以便后面在各自的点击事件和手势中无序互相引用
+    private lateinit var searchButton: Button
+    private lateinit var toggleButton: Button
+    private lateinit var closeButton: Button
     private fun showFloatingWindow() {
         if (floatingView != null) return
 
@@ -285,10 +306,9 @@ class FloatingService : Service() {
             gravity = Gravity.CENTER
         }
 
-        // 🌟 先创建三个按钮的声明，以便后面在各自的点击事件和手势中无序互相引用
-        val searchButton = Button(this)
-        val closeButton = Button(this)
-        val toggleButton = Button(this)
+        searchButton = Button(this)
+        toggleButton = Button(this)
+        closeButton = Button(this)
 
         // 配置搜题按钮
         // 配置搜题按钮（完美统一为纯透明图标风格）
@@ -314,9 +334,10 @@ class FloatingService : Service() {
 
         // 3. 配置隐藏按钮 (眼睛图标)
         // 配置隐藏按钮 (纯眼睛图标，拒绝汉字污染)
+        // 配置隐藏按钮 (点击后连同悬浮窗背景一起蒸发)
         toggleButton.apply {
             setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
-            text = "" // 确保初始没有文字
+            text = ""
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 0)
@@ -324,33 +345,43 @@ class FloatingService : Service() {
             setOnClickListener {
                 isMinimized = !isMinimized
                 if (isMinimized) {
-                    // 【折叠隐藏状态】
+                    // ─── 【进入极简隐藏状态】 ───
                     resultTextView?.visibility = View.GONE
                     searchButton.visibility = View.GONE
                     closeButton.visibility = View.GONE
 
-                    // ✨ 核心修改：保持 text 为空，不显示任何汉字
                     text = ""
-                    // ✨ 视觉联动：折叠后把眼睛图标染成醒目的绿色，提示它现在正处于“盲眼守护”状态
+                    // 眼睛变绿
                     setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.GREEN)
                     }
+
+                    // 🌟 核心魔法：将悬浮窗最外层的根布局背景直接扒光，变成 100% 纯透明！
+                    // 这样原本多余的方块底色背景就彻底看不见了
+                    floatingView?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+
                 } else {
-                    // 【展开状态】
+                    // ─── 【恢复完整显示状态】 ───
                     resultTextView?.visibility = View.VISIBLE
                     searchButton.visibility = View.VISIBLE
                     closeButton.visibility = View.VISIBLE
 
                     text = ""
-                    // ✨ 恢复状态：眼睛图标恢复成最初的乳白色/系统默认色
-                    setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-                    }
+                    // 眼睛恢复白色
+//                    setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
+//                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+//                        compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+//                    }
+//
+//                    // 🌟 核心恢复：把悬浮窗原本的底色重新穿回来
+//
+//                    floatingView?.setBackgroundColor("#CC000000".toColorInt())
+
+                    applyCustomColors()
                 }
 
-                // 刷新布局物理热区
+                // 刷新物理视窗
                 try {
                     windowManager.updateViewLayout(floatingView, layoutParams)
                 } catch (e: Exception) {
@@ -414,6 +445,7 @@ class FloatingService : Service() {
         applySmartDragListener(closeButton)
 
         windowManager.addView(floatingView, layoutParams)
+        applyCustomColors()
         warmUpOcrEngine()
     }
 
@@ -587,6 +619,38 @@ class FloatingService : Service() {
         }
     }
 
+    private fun applyCustomColors() {
+        // 🌟 核心防线 4：安全隔离防御
+        // 如果用户在没有创建过悬浮窗（比如刚装 App 还没点开启）的时候跑来读颜色
+        // 或者 View 还没被 showFloatingWindow 生产出来，直接拦截返回，防止 lateinit 爆红
+        if (!::searchButton.isInitialized || !::toggleButton.isInitialized || !::closeButton.isInitialized) {
+            return
+        }
+
+        try {
+            val prefs = getSharedPreferences("TikuPrefs", android.content.Context.MODE_PRIVATE)
+            val bgHex = prefs.getString("FLOAT_BG_COLOR", "#CC000000") ?: "#CC000000"
+            val textHex = prefs.getString("FLOAT_TEXT_COLOR", "#FFFFFF") ?: "#FFFFFF"
+
+            val bgColor = bgHex.toColorInt()
+            val textColor = textHex.toColorInt()
+
+            if (!isMinimized) {
+                floatingView?.setBackgroundColor(bgColor)
+            }
+            resultTextView?.setTextColor(textColor)
+
+            val tintList = android.content.res.ColorStateList.valueOf(textColor)
+            searchButton.compoundDrawableTintList = tintList
+            closeButton.compoundDrawableTintList = tintList
+            if (!isMinimized) {
+                toggleButton.compoundDrawableTintList = tintList
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
     private fun startInitialForegroundService() {
         val channelId = "float_search_channel"
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -630,5 +694,6 @@ class FloatingService : Service() {
         virtualDisplay?.release()
         mediaProjection?.stop()
         recognizer.close()
+        isWindowLayerCreated = false
     }
 }
