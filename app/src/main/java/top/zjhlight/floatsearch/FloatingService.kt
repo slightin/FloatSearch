@@ -139,42 +139,106 @@ class FloatingService : Service() {
         try {
             questionBank.clear()
 
-            // 🌟 核心加固：告知系统我们要用刚才申请好的“持久化出入证”来提取数据流
+            // 权限加固
             val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            try {
-                contentResolver.takePersistableUriPermission(uri, takeFlags)
-            } catch (e: Exception) {
-                // 如果 MainActivity 已经成功拿过，这里可能会抛异常，直接捕获即可，不影响使用
-            }
+            try { contentResolver.takePersistableUriPermission(uri, takeFlags) } catch (e: Exception) {}
 
             contentResolver.openInputStream(uri)?.use { inputStream ->
                 BufferedReader(InputStreamReader(inputStream)).use { reader ->
-                    var line: String?
-                    while (reader.readLine().also { line = it } != null) {
-                        val trimmed = line!!.trim()
-                        if (trimmed.isEmpty()) continue
-                        try {
-                            val json = JSONObject(trimmed)
-                            val q = json.getString("q")
-                            val ans = json.getString("ans")
-                            val aArray = json.getJSONArray("a")
-                            val aList = mutableListOf<String>()
-                            for (i in 0 until aArray.length()) {
-                                aList.add(aArray.getString(i))
+
+                    var currentType = "" // 记录当前读取的题型：单选题、多选题、判断题
+                    var currentQ = ""    // 暂存当前正在拼接的题干
+                    val currentOptions = mutableListOf<String>() // 暂存当前题目的选项
+
+                    var successCount = 0 // 计数成功导入的题数
+                    var totalLineCount = 0
+
+                    reader.forEachLine { originalLine ->
+                        totalLineCount++
+                        val line = originalLine.trim()
+                        if (line.isEmpty()) return@forEachLine // 跳过空行
+
+                        // 1. 捕捉题型标签
+                        if (line.startsWith("[") && line.endsWith("]")) {
+                            currentType = line.substring(1, line.length - 1)
+                            return@forEachLine
+                        }
+
+                        // 2. 捕捉答案（代表一道题目的终结和收集时刻）
+                        if (line.startsWith("答案：") || line.startsWith("答案:")) {
+                            var ansText = line.substring(3).trim()
+
+                            // 针对判断题进行标准化规整：将 "对/正确" 转为 "A"，"错/错误" 转为 "B"
+                            if (currentType == "判断题") {
+                                if (ansText == "对" || ansText == "正确") ansText = "A"
+                                if (ansText == "错" || ansText == "错误") ansText = "B"
                             }
-                            questionBank.add(Question(q, aList, ans))
-                        } catch (e: Exception) {
-                            e.printStackTrace()
+
+                            // 验证数据完整性：必须有题干，且（选择题必须有选项，判断题由于没选项需要自动补齐）
+                            if (currentQ.isNotBlank()) {
+                                if (currentType == "判断题" && currentOptions.isEmpty()) {
+                                    currentOptions.add("对")
+                                    currentOptions.add("错")
+                                }
+
+                                if (currentOptions.isNotEmpty()) {
+                                    // 成功拼装一道题目，塞入内存题库
+                                    questionBank.add(Question(
+                                        q = currentQ,
+                                        a = currentOptions.toList(),
+                                        ans = ansText
+                                    ))
+                                    successCount++
+                                }
+                            }
+
+                            // 核心状态重置：清空暂存，迎接下一题
+                            currentQ = ""
+                            currentOptions.clear()
+                            return@forEachLine
+                        }
+
+                        // 3. 捕捉选项 (A. B. C. D. 等)
+                        if (line.matches(Regex("^[A-F][.、：:].*"))) {
+                            // 去掉开头的 "A."、"B、" 等前缀，只保留纯选项文本内容
+                            val optionContent = line.replaceFirst(Regex("^[A-F][\\.、：:]\\s*"), "").trim()
+                            currentOptions.add(optionContent)
+                            return@forEachLine
+                        }
+
+                        // 4. 捕捉题干（只要不是标签、选项、答案，剩下的就是题干）
+                        // 如果有编号（如 1. 129.），自动把开头的数字和标点去掉，保持题干纯净
+                        val cleanLine = if (currentQ.isEmpty()) {
+                            line.replaceFirst(Regex("^\\d+[\\.、\\s]\\s*"), "").trim()
+                        } else {
+                            line
+                        }
+
+                        // 考虑题干可能有多行的情况，进行追加拼接
+                        currentQ = if (currentQ.isEmpty()) cleanLine else "$currentQ\n$line"
+                    }
+
+                    // 5. 吐出运行结果结果
+                    mainHandler.post {
+                        if (successCount > 0) {
+                            val msg = "🎉 成功导入 $successCount 道题目！"
+                            updateNoticeText(msg)
+                            android.widget.Toast.makeText(this@FloatingService, msg, android.widget.Toast.LENGTH_LONG).show()
+                        } else {
+                            val errorMsg = "❌ 导入失败：未在文件中解析到标准格式题目，请检查文件格式。"
+                            updateNoticeText(errorMsg)
+                            android.widget.Toast.makeText(this@FloatingService, errorMsg, android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                 }
             }
-            mainHandler.post {
-                updateNoticeText("成功导入题库，共 ${questionBank.size} 道题")
-            }
         } catch (e: Exception) {
             e.printStackTrace()
-            mainHandler.post { updateNoticeText("题库读取失败: ${e.localizedMessage}") }
+            mainHandler.post {
+                val failMsg = "⚠️ 题库读取崩溃: ${e.localizedMessage}"
+                updateNoticeText(failMsg)
+                android.widget.Toast.makeText(this, failMsg, android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -528,10 +592,8 @@ class FloatingService : Service() {
     private fun startInitialForegroundService() {
         val channelId = "float_search_channel"
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(channelId, "搜题服务后台运行", NotificationManager.IMPORTANCE_LOW)
-            notificationManager.createNotificationChannel(channel)
-        }
+        val channel = NotificationChannel(channelId, "搜题服务后台运行", NotificationManager.IMPORTANCE_LOW)
+        notificationManager.createNotificationChannel(channel)
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("悬浮窗搜题助手已启动").setContentText("正在运行...").setSmallIcon(android.R.drawable.ic_menu_info_details).build()
         startForeground(1, notification)
