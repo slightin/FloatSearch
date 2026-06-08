@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val appVersion = "1.0"
+
 android {
     namespace = "top.zjhlight.floatsearch"
     compileSdk {
@@ -16,11 +18,18 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0"
+        versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
+    }
     buildTypes {
         release {
             optimization {
@@ -34,6 +43,23 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+
+            val abi = output.filters
+                .find { it.filterType.name == "ABI" }
+                ?.identifier
+
+            if (abi != null) {
+                output.outputFileName.set(
+                    "FloatSearch-v$appVersion-$abi.apk"
+                )
+            }
+        }
     }
 }
 

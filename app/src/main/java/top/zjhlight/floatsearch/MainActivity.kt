@@ -118,24 +118,27 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
-                    selectedTikuUri = uri
-                    val fileName = uri.lastPathSegment?.substringAfterLast("/") ?: "tiku.txt"
+                    // 🌟 1. 先进行严苛的格式审查，不盲目保存
+                    val isLegit = checkTikuCountAndToast(uri)
 
-                    try {
-                        // 🌟 核心魔法：向安卓系统申请对该文件的永久、跨重启的读取权限
-                        val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        contentResolver.takePersistableUriPermission(uri, takeFlags)
+                    if (isLegit) {
+                        // 🌟 2. 只有审查通过了，才允许执行锁定权限和写入冷存储
+                        try {
+                            val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            contentResolver.takePersistableUriPermission(uri, takeFlags)
 
-                        tikuStatusText = "✅ 已加载题库：$fileName"
+                            selectedTikuUri = uri
+                            val fileName = uri.lastPathSegment?.substringAfterLast("/") ?: "tiku.txt"
+                            tikuStatusText = "✅ 已加载题库：$fileName"
 
-                        // 正常的持久化路径保存
-                        val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
-                        prefs.edit { putString("LAST_TIKU_URI", uri.toString()) }
-
-                        Toast.makeText(this, "题库加载成功并已永久锁定", Toast.LENGTH_SHORT).show()
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        Toast.makeText(this, "权限锁定失败: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                            // 记录到冷存储
+                            val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
+                            prefs.edit().putString("LAST_TIKU_URI", uri.toString()).apply()
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        }
+                    } else {
+                        // 🌟 3. 审查失败，这里绝不执行任何 prefs.edit() 操作，原本好端端的历史题库路径被完好保留！
                     }
                 }
             }
@@ -224,33 +227,82 @@ class MainActivity : ComponentActivity() {
 
         // 2. 如果成功抓到了外界传过来的题库 Uri
         if (fileUri != null) {
-            try {
-                // 🌟 关键防御：有些三方应用传递过来的临时特权需要我们强行登记为持久化特权
-                val takeFlags: Int = intent.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                if (takeFlags != 0) {
-                    try {
-                        contentResolver.takePersistableUriPermission(fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    } catch (e: Exception) {
-                        // 某些应用分享过来的流不给续期，捕获即可，不影响本次单次读取
-                        e.printStackTrace()
+            // 🌟 1. 先验货
+            val isLegit = checkTikuCountAndToast(fileUri)
+
+            if (isLegit) {
+                // 🌟 2. 验货通过，执行持久化封签
+                try {
+                    val takeFlags: Int = intent.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (takeFlags != 0) {
+                        try { contentResolver.takePersistableUriPermission(fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) {}
+                    }
+
+                    // 写入持久化冷存储
+                    val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
+                    prefs.edit().putString("LAST_TIKU_URI", fileUri.toString()).apply()
+
+                    // 如果有界面变量，也可以在这里更新
+                    // selectedTikuUri = fileUri
+
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            } else {
+                // 🌟 3. 验货失败，直接拒绝。本地冷存储里依然保留着上一次那个健康的旧题库路径
+            }
+        }
+    }
+    // 🌟 新增：专门在主界面即时清点文本题库数量的侦察兵方法
+    private fun checkTikuCountAndToast(uri: Uri): Boolean {
+        try {
+            var successCount = 0
+            var currentQ = ""
+            var currentType = ""
+
+            contentResolver.openInputStream(uri)?.use { inputStream ->
+                java.io.BufferedReader(java.io.InputStreamReader(inputStream)).use { reader ->
+                    reader.forEachLine { originalLine ->
+                        val line = originalLine.trim()
+                        if (line.isEmpty()) return@forEachLine
+
+                        // 智能拦截 JSONL
+                        if (line.startsWith("{") && line.endsWith("}")) {
+                            try {
+                                val json = org.json.JSONObject(line)
+                                if (json.has("q") && json.has("ans")) successCount++
+                            } catch (e: Exception) {}
+                            return@forEachLine
+                        }
+
+                        // 纯文本状态机
+                        if (line.startsWith("[") && line.endsWith("]")) {
+                            currentType = line.substring(1, line.length - 1)
+                            return@forEachLine
+                        }
+                        if (line.startsWith("答案：") || line.startsWith("答案:")) {
+                            if (currentQ.isNotBlank()) successCount++
+                            currentQ = ""
+                            return@forEachLine
+                        }
+                        if (line.matches(Regex("^[A-F][\\.、：:].*"))) return@forEachLine
+
+                        currentQ = if (currentQ.isEmpty()) line else "$currentQ\n$line"
                     }
                 }
-
-                // 🌟 写入持久化冷存储，这样 Service 和下次打开都能秒读取
-                val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
-                prefs.edit { putString("LAST_TIKU_URI", fileUri.toString()) }
-
-                // 🌟 弹出友好提示，告知用户软件已经无缝接管了题库
-                val fileName = fileUri.lastPathSegment?.substringAfterLast("/") ?: "外部导入题库.txt"
-                Toast.makeText(this, "📥 成功通过系统接管题库：$fileName", Toast.LENGTH_LONG).show()
-
-                // ✨ 【联动微调】：如果你的 Compose 界面里定义了控制状态的变量，可以在这里顺手更新它
-                // 比如你在 setContent 里如果有全局变量：selectedTikuUri = fileUri
-
-            } catch (e: Exception) {
-                e.printStackTrace()
-                Toast.makeText(this, "解析外部题库失败: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
             }
+
+            return if (successCount > 0) {
+                Toast.makeText(this, "🎉 题库格式正确！成功导入 $successCount 道题", Toast.LENGTH_LONG).show()
+                true // 🌟 验票通过
+            } else {
+                Toast.makeText(this, "❌ 导入失败：未解析到合法的题目，已拒绝替换历史题库！", Toast.LENGTH_LONG).show()
+                false // 🌟 严厉拒绝
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(this, "⚠️ 读取崩溃: ${e.localizedMessage}，拒绝导入！", Toast.LENGTH_LONG).show()
+            return false
         }
     }
 }

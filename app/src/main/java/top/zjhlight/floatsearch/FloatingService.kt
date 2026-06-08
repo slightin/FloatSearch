@@ -139,93 +139,91 @@ class FloatingService : Service() {
         try {
             questionBank.clear()
 
-            // 权限加固
             val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
             try { contentResolver.takePersistableUriPermission(uri, takeFlags) } catch (e: Exception) {}
 
             contentResolver.openInputStream(uri)?.use { inputStream ->
                 BufferedReader(InputStreamReader(inputStream)).use { reader ->
 
-                    var currentType = "" // 记录当前读取的题型：单选题、多选题、判断题
-                    var currentQ = ""    // 暂存当前正在拼接的题干
-                    val currentOptions = mutableListOf<String>() // 暂存当前题目的选项
-
-                    var successCount = 0 // 计数成功导入的题数
-                    var totalLineCount = 0
+                    var currentType = ""
+                    var currentQ = ""
+                    val currentOptions = mutableListOf<String>()
+                    var successCount = 0
 
                     reader.forEachLine { originalLine ->
-                        totalLineCount++
                         val line = originalLine.trim()
-                        if (line.isEmpty()) return@forEachLine // 跳过空行
+                        if (line.isEmpty()) return@forEachLine
 
-                        // 1. 捕捉题型标签
+                        // 🌟 1. 智能拦截旧版 JSONL 格式的一行
+                        if (line.startsWith("{") && line.endsWith("}")) {
+                            try {
+                                val json = JSONObject(line)
+                                val q = json.getString("q")
+                                val ans = json.getString("ans")
+                                val aArray = json.getJSONArray("a")
+                                val aList = mutableListOf<String>()
+                                for (i in 0 until aArray.length()) {
+                                    aList.add(aArray.getString(i))
+                                }
+                                // 解析成功直接塞入内核
+                                questionBank.add(Question(q, aList, ans))
+                                successCount++
+                            } catch (e: Exception) {
+                                e.printStackTrace()
+                            }
+                            return@forEachLine // 搞定，直接收工看下一行
+                        }
+
+                        // ─── 2. 依然保留并兼容你的新版文本格式 ───
                         if (line.startsWith("[") && line.endsWith("]")) {
                             currentType = line.substring(1, line.length - 1)
                             return@forEachLine
                         }
 
-                        // 2. 捕捉答案（代表一道题目的终结和收集时刻）
                         if (line.startsWith("答案：") || line.startsWith("答案:")) {
                             var ansText = line.substring(3).trim()
-
-                            // 针对判断题进行标准化规整：将 "对/正确" 转为 "A"，"错/错误" 转为 "B"
                             if (currentType == "判断题") {
                                 if (ansText == "对" || ansText == "正确") ansText = "A"
                                 if (ansText == "错" || ansText == "错误") ansText = "B"
                             }
 
-                            // 验证数据完整性：必须有题干，且（选择题必须有选项，判断题由于没选项需要自动补齐）
                             if (currentQ.isNotBlank()) {
                                 if (currentType == "判断题" && currentOptions.isEmpty()) {
                                     currentOptions.add("对")
                                     currentOptions.add("错")
                                 }
-
                                 if (currentOptions.isNotEmpty()) {
-                                    // 成功拼装一道题目，塞入内存题库
-                                    questionBank.add(Question(
-                                        q = currentQ,
-                                        a = currentOptions.toList(),
-                                        ans = ansText
-                                    ))
+                                    questionBank.add(Question(currentQ, currentOptions.toList(), ansText))
                                     successCount++
                                 }
                             }
-
-                            // 核心状态重置：清空暂存，迎接下一题
                             currentQ = ""
                             currentOptions.clear()
                             return@forEachLine
                         }
 
-                        // 3. 捕捉选项 (A. B. C. D. 等)
-                        if (line.matches(Regex("^[A-F][.、：:].*"))) {
-                            // 去掉开头的 "A."、"B、" 等前缀，只保留纯选项文本内容
+                        if (line.matches(Regex("^[A-F][\\.、：:].*"))) {
                             val optionContent = line.replaceFirst(Regex("^[A-F][\\.、：:]\\s*"), "").trim()
                             currentOptions.add(optionContent)
                             return@forEachLine
                         }
 
-                        // 4. 捕捉题干（只要不是标签、选项、答案，剩下的就是题干）
-                        // 如果有编号（如 1. 129.），自动把开头的数字和标点去掉，保持题干纯净
                         val cleanLine = if (currentQ.isEmpty()) {
                             line.replaceFirst(Regex("^\\d+[\\.、\\s]\\s*"), "").trim()
                         } else {
                             line
                         }
-
-                        // 考虑题干可能有多行的情况，进行追加拼接
                         currentQ = if (currentQ.isEmpty()) cleanLine else "$currentQ\n$line"
                     }
 
-                    // 5. 吐出运行结果结果
+                    // 渲染与通知反馈
                     mainHandler.post {
                         if (successCount > 0) {
                             val msg = "🎉 成功导入 $successCount 道题目！"
                             updateNoticeText(msg)
                             android.widget.Toast.makeText(this@FloatingService, msg, android.widget.Toast.LENGTH_LONG).show()
                         } else {
-                            val errorMsg = "❌ 导入失败：未在文件中解析到标准格式题目，请检查文件格式。"
+                            val errorMsg = "❌ 导入失败：未识别到合法的 JSONL 或标准文本题库。"
                             updateNoticeText(errorMsg)
                             android.widget.Toast.makeText(this@FloatingService, errorMsg, android.widget.Toast.LENGTH_LONG).show()
                         }
