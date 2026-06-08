@@ -134,15 +134,25 @@ fun MainScreen(
 
         // 2. 调色盘自定义弹窗
         if (showSettingsDialog) {
-            // 捞取当前本地存储的默认颜色，作为取色盘的初始定位指针
             val initialBgHex = prefs.getString("FLOAT_BG_COLOR", "#CC000000") ?: "#CC000000"
             val initialTextHex = prefs.getString("FLOAT_TEXT_COLOR", "#FFFFFF") ?: "#FFFFFF"
 
-            var pickedBgColor by remember { mutableStateOf(Color(android.graphics.Color.parseColor(initialBgHex))) }
-            var pickedTextColor by remember { mutableStateOf(Color(android.graphics.Color.parseColor(initialTextHex))) }
+            // ─── 状态管理解析 ───
+            val parsedBgColor = android.graphics.Color.parseColor(initialBgHex)
+            val bgHsvArray = FloatArray(3).apply { android.graphics.Color.colorToHSV(parsedBgColor, this) }
+            var bgHsv by remember { mutableStateOf(bgHsvArray) }
+            var bgAlpha by remember { mutableStateOf(android.graphics.Color.alpha(parsedBgColor) / 255f) }
 
-            // 控制当前是在挑背景色还是在挑文字颜色
+            val parsedTextColor = android.graphics.Color.parseColor(initialTextHex)
+            val textHsvArray = FloatArray(3).apply { android.graphics.Color.colorToHSV(parsedTextColor, this) }
+            var textHsv by remember { mutableStateOf(textHsvArray) }
+            var textAlpha by remember { mutableStateOf(android.graphics.Color.alpha(parsedTextColor) / 255f) }
+
             var isConfiguringBackground by remember { mutableStateOf(true) }
+
+            // 动态计算出用户当前的实际合成颜色
+            val currentBgColor = Color(android.graphics.Color.HSVToColor((bgAlpha * 255).toInt(), bgHsv))
+            val currentTextColor = Color(android.graphics.Color.HSVToColor((textAlpha * 255).toInt(), textHsv))
 
             AlertDialog(
                 onDismissRequest = { showSettingsDialog = false },
@@ -151,70 +161,57 @@ fun MainScreen(
                         TextButton(
                             onClick = { isConfiguringBackground = true },
                             colors = ButtonDefaults.textButtonColors(contentColor = if(isConfiguringBackground) MaterialTheme.colorScheme.primary else Color.Gray)
-                        ) {
-                            Text("🌌 悬浮窗背景", style = MaterialTheme.typography.titleMedium)
-                        }
+                        ) { Text("🌌 悬浮窗背景", style = MaterialTheme.typography.titleMedium) }
+
                         TextButton(
                             onClick = { isConfiguringBackground = false },
                             colors = ButtonDefaults.textButtonColors(contentColor = if(!isConfiguringBackground) MaterialTheme.colorScheme.primary else Color.Gray)
-                        ) {
-                            Text("✍️ 文字/图标", style = MaterialTheme.typography.titleMedium)
-                        }
+                        ) { Text("✍️ 文字/图标", style = MaterialTheme.typography.titleMedium) }
                     }
                 },
                 text = {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isConfiguringBackground) {
-                            // ── 调节背景 ──
-                            Text("滑动圆盘点选悬浮窗底色", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                            ColorWheel(
-                                currentColor = pickedBgColor,
-                                onColorChanged = { pickedBgColor = it },
-                                modifier = Modifier.size(200.dp)
-                            )
-                            AlphaSlider(
-                                currentColor = pickedBgColor,
-                                onColorChanged = { pickedBgColor = it }
-                            )
+                            // 🎆 背景配置：全参数开放
+                            ColorWheel(hsv = bgHsv, onHsvChanged = { bgHsv = it }, modifier = Modifier.size(180.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ValueSlider(hsv = bgHsv, onHsvChanged = { bgHsv = it }) // 调黑纽带
+                                AlphaSlider(alpha = bgAlpha, onAlphaChanged = { bgAlpha = it }) // 调半透明纽带
+                            }
                         } else {
-                            // ── 调节文字 ──
-                            Text("滑动圆盘点选文本及图标高亮色", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                            ColorWheel(
-                                currentColor = pickedTextColor,
-                                onColorChanged = { pickedTextColor = it },
-                                modifier = Modifier.size(200.dp)
-                            )
-                            AlphaSlider(
-                                currentColor = pickedTextColor,
-                                onColorChanged = { pickedTextColor = it }
-                            )
+                            // 🎨 文字配置：同样三件套
+                            ColorWheel(hsv = textHsv, onHsvChanged = { textHsv = it }, modifier = Modifier.size(180.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ValueSlider(hsv = textHsv, onHsvChanged = { textHsv = it })
+                                AlphaSlider(alpha = textAlpha, onAlphaChanged = { textAlpha = it })
+                            }
                         }
 
-                        // 预览小挂件：让用户直接看搭配效果
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        // 实时双层效果预览
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(45.dp)
-                                .background(pickedBgColor, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
+                                .height(50.dp)
+                                .background(currentBgColor, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("实时预览效果文字 👁️", color = pickedTextColor, style = MaterialTheme.typography.bodyMedium)
+                            Text("实时预览效果文字 👁️", color = currentTextColor, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 },
-                dismissButton = {
-                    TextButton(onClick = { showSettingsDialog = false }) { Text("取消") }
-                },
+                dismissButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("取消") } },
                 confirmButton = {
                     Button(
                         onClick = {
-                            // 🌟 核心：toArgb() 会自动保留滑块拉出来的透明度，%08X 会完美输出包含 Alpha 的 8 位 Hex 字符串
-                            val bgHex = String.format("#%08X", pickedBgColor.toArgb())
-                            val textHex = String.format("#%08X", pickedTextColor.toArgb())
+                            // 🌟 核心：直接捞取已经和透明度合流完的原生 ARGB Int，安全打上 8 位 Hex 标签
+                            val bgHex = String.format("#%08X", currentBgColor.toArgb())
+                            val textHex = String.format("#%08X", currentTextColor.toArgb())
 
                             prefs.edit()
                                 .putString("FLOAT_BG_COLOR", bgHex)
@@ -223,9 +220,7 @@ fun MainScreen(
 
                             showSettingsDialog = false
                         }
-                    ) {
-                        Text("确认并应用")
-                    }
+                    ) { Text("确认并应用") }
                 }
             )
         }
@@ -234,31 +229,23 @@ fun MainScreen(
 
 @Composable
 fun ColorWheel(
-    currentColor: Color,
-    onColorChanged: (Color) -> Unit,
+    hsv: FloatArray, // 🌟 接收外部传入的 HSV 状态
+    onHsvChanged: (FloatArray) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var hsv by remember {
-        val array = FloatArray(3)
-        android.graphics.Color.colorToHSV(currentColor.toArgb(), array)
-        mutableStateOf(array)
-    }
-
     BoxWithConstraints(
         modifier = modifier.aspectRatio(1f),
         contentAlignment = Alignment.Center
     ) {
         val radius = constraints.maxWidth / 2f
 
-        // 计算当前颜色在圆盘中的位置中心点
+        // 根据当前的 H（角度）和 S（半径）计算中心白点指针的偏移量
         val angle = Math.toRadians(hsv[0].toDouble())
         val r = hsv[1] * radius
-        var pointerOffset by remember(currentColor) {
-            mutableStateOf(
-                Offset(
-                    x = radius + (r * cos(angle)).toFloat(),
-                    y = radius + (r * sin(angle)).toFloat()
-                )
+        val pointerOffset = remember(hsv[0], hsv[1], radius) {
+            Offset(
+                x = radius + (r * cos(angle)).toFloat(),
+                y = radius + (r * sin(angle)).toFloat()
             )
         }
 
@@ -269,20 +256,14 @@ fun ColorWheel(
             val newAngle = (Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 360) % 360
             val saturation = distance / radius
 
-            hsv = floatArrayOf(newAngle.toFloat(), saturation, hsv[2])
-            onColorChanged(Color(android.graphics.Color.HSVToColor(hsv)))
-            pointerOffset = Offset(
-                x = radius + (distance * cos(Math.toRadians(newAngle))).toFloat(),
-                y = radius + (distance * sin(Math.toRadians(newAngle))).toFloat()
-            )
+            // 保持当前亮度 V 不变，更新 H 和 S
+            onHsvChanged(floatArrayOf(newAngle.toFloat(), saturation, hsv[2]))
         }
 
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures { offset -> updateColorFromOffset(offset) }
-                }
+                .pointerInput(Unit) { detectTapGestures { offset -> updateColorFromOffset(offset) } }
                 .pointerInput(Unit) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
@@ -290,55 +271,71 @@ fun ColorWheel(
                     }
                 }
         ) {
-            // 绘制 HSV 渐变圆盘
+            // 绘制全光谱圆盘，注意这里叠加了当前黑度 hsv[2]
             val colors = (0..360 step 2).map {
                 Color(android.graphics.Color.HSVToColor(floatArrayOf(it.toFloat(), 1f, hsv[2])))
             }
             drawCircle(brush = Brush.sweepGradient(colors, center = Offset(radius, radius)))
+            // 叠加一层白色到透明的径向渐变，形成中心白、边缘高饱和度效果
             drawCircle(brush = Brush.radialGradient(listOf(Color.White, Color.Transparent), center = Offset(radius, radius), radius = radius))
 
-            // 绘制白色小摇杆中心指示器（你截图里的那个白点）
-            drawCircle(
-                color = Color.White,
-                radius = 12.dp.toPx(),
-                center = pointerOffset
-            )
-            drawCircle(
-                color = Color.Gray,
-                radius = 12.dp.toPx(),
-                center = pointerOffset,
-                style = Stroke(width = 2.dp.toPx())
-            )
+            // 绘制选择指示器白圈
+            drawCircle(color = Color.White, radius = 10.dp.toPx(), center = pointerOffset)
+            drawCircle(color = Color.Black, radius = 10.dp.toPx(), center = pointerOffset, style = Stroke(width = 1.5.dp.toPx()))
         }
     }
 }
 
 // 🎨 核心组件 2：亮度调节滑块 (你截图下方的长条)
+// 🌓 1. 黑度（亮度）调节滑块
 @Composable
-fun AlphaSlider(
-    currentColor: Color,
-    onColorChanged: (Color) -> Unit,
+fun ValueSlider(
+    hsv: FloatArray,
+    onHsvChanged: (FloatArray) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 利用 Slider 调整 Color 的 alpha 值 (0f 是全透明，1f 是完全不透明)
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("透明度", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-
+        Text("明暗度", style = MaterialTheme.typography.bodyMedium, color = Color.Gray, modifier = Modifier.width(52.dp))
         Slider(
-            value = currentColor.alpha,
-            onValueChange = { alphaValue ->
-                // 保持原颜色的 RGB 不变，只对 Alpha 换血
-                onColorChanged(currentColor.copy(alpha = alphaValue))
+            value = hsv[2], // HSV 中的 V 属性
+            onValueChange = { newValue ->
+                onHsvChanged(floatArrayOf(hsv[0], hsv[1], newValue))
             },
             valueRange = 0f..1f,
             modifier = Modifier.weight(1f),
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
-                activeTrackColor = currentColor.copy(alpha = 1f) // 轨道显示不透明的纯色
+                activeTrackColor = Color.Gray
+            )
+        )
+    }
+}
+
+// 🫥 2. 透明度调节滑块
+@Composable
+fun AlphaSlider(
+    alpha: Float,
+    onAlphaChanged: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("透明度", style = MaterialTheme.typography.bodyMedium, color = Color.Gray, modifier = Modifier.width(52.dp))
+        Slider(
+            value = alpha,
+            onValueChange = onAlphaChanged,
+            valueRange = 0f..1f,
+            modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.LightGray
             )
         )
     }
