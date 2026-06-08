@@ -38,12 +38,13 @@ import java.io.InputStreamReader
 import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import androidx.core.graphics.toColorInt
+import kotlin.math.abs
 
 // 🛠️ 定义题目数据结构
 data class Question(
     val q: String,        // 题干
     val a: List<String>,  // 选项数组
-    val ans: String       // 正确答案 (如 "C", "ABC", "B")
+    val ans: String       // 正确答案
 )
 
 class FloatingService : Service() {
@@ -70,34 +71,30 @@ class FloatingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         getScreenMetrics()
         startInitialForegroundService()
     }
 
     private fun getScreenMetrics() {
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val metrics = DisplayMetrics()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Android 11 及以上高版本的标准获取真实分辨率方法
             val windowMetrics = windowManager.currentWindowMetrics
             val bounds = windowMetrics.bounds
             screenWidth = bounds.width()
             screenHeight = bounds.height()
         } else {
-            // 老版本的兼容方法
             @Suppress("DEPRECATION")
             windowManager.defaultDisplay.getRealMetrics(metrics)
             screenWidth = metrics.widthPixels
             screenHeight = metrics.heightPixels
         }
-        // 获取屏幕密度，用于虚拟显示屏的配置
         @Suppress("DEPRECATION")
         windowManager.defaultDisplay.getMetrics(metrics)
         screenDensity = metrics.densityDpi
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 接收录屏 Intent
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra("SCREEN_CAPTURE_INTENT", Intent::class.java)
         } else {
@@ -105,7 +102,6 @@ class FloatingService : Service() {
             intent?.getParcelableExtra("SCREEN_CAPTURE_INTENT")
         }
 
-        // ✨ 接收从 MainActivity 传过来的题库文件路径 (如果有的话)
         val fileUriString = intent?.getStringExtra("TIKU_URI")
         if (fileUriString != null) {
             loadQuestionBank(fileUriString.toUri())
@@ -139,7 +135,6 @@ class FloatingService : Service() {
         return START_NOT_STICKY
     }
 
-    // 解析固定格式的本地题库
     private fun loadQuestionBank(uri: Uri) {
         try {
             questionBank.clear()
@@ -160,7 +155,6 @@ class FloatingService : Service() {
                             }
                             questionBank.add(Question(q, aList, ans))
                         } catch (e: Exception) {
-                            // 跳过单行解析失败的脏数据
                             e.printStackTrace()
                         }
                     }
@@ -180,6 +174,8 @@ class FloatingService : Service() {
         resultTextView?.text = text
     }
 
+    private var isMinimized = false
+
     private fun showFloatingWindow() {
         if (floatingView != null) return
 
@@ -194,37 +190,56 @@ class FloatingService : Service() {
             y = 400
         }
 
-        val linearLayout = LinearLayout(this).apply {
+        val mainContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor("#FA111111".toColorInt()) // 带有透明度的深黑背景
-            setPadding(35, 35, 35, 35)
+            setPadding(25, 25, 25, 25)
+            val gradientDrawable = android.graphics.drawable.GradientDrawable().apply {
+                setColor("#EE1A1A1A".toColorInt())
+                cornerRadius = 24f
+            }
+            background = gradientDrawable
         }
 
         resultTextView = TextView(this).apply {
-            text = if (questionBank.isEmpty()) "请先在主界面选择导入题库" else "题库已就绪，等待截屏识别"
+            text = if (questionBank.isEmpty()) "⚠️ 请先在App主页导入题库" else "💡 题库已就绪，等待搜题"
             setTextColor(android.graphics.Color.WHITE)
             textSize = 14f
-            maxLines = 15
+            maxLines = 12
+            setPadding(10, 10, 10, 20)
+        }
+        mainContainer.addView(resultTextView)
+
+        val buttonBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
         }
 
-        val searchButton = Button(this).apply {
-            text = "⚡ 一键精准搜题 ⚡"
+        // 🌟 先创建三个按钮的声明，以便后面在各自的点击事件和手势中无序互相引用
+        val searchButton = Button(this)
+        val closeButton = Button(this)
+        val toggleButton = Button(this)
+
+        // 配置搜题按钮
+        searchButton.apply {
+            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_search, 0, 0, 0)
+            text = " 搜题"
+            textSize = 12f
+            setTextColor(android.graphics.Color.WHITE)
+            setBackgroundColor("#FF007AFF".toColorInt())
+            setPadding(20, 10, 20, 10)
             setOnClickListener {
                 if (questionBank.isEmpty()) {
-                    resultTextView?.text = "❌ 错误：题库为空，请先在App主页导入题库文件！"
+                    resultTextView?.text = "❌ 错误：请先在App主页导入题库！"
                     return@setOnClickListener
                 }
-
-                resultTextView?.text = "正在捕捉屏幕文字..."
+                resultTextView?.text = "🔍 正在捕捉屏幕..."
                 val bitmap = captureCurrentScreen()
-
                 if (bitmap != null) {
                     val image = InputImage.fromBitmap(bitmap, 0)
                     recognizer.process(image)
                         .addOnSuccessListener { visionText ->
-                            val ocrText = visionText.text.replace("\\s+".toRegex(), "") // 去掉所有空格以便匹配
+                            val ocrText = visionText.text.replace("\\s+".toRegex(), "")
                             if (ocrText.isNotBlank()) {
-                                // 核心算法：从本地题库检索最匹配的题
                                 matchAndShowAnswer(ocrText)
                             } else {
                                 resultTextView?.text = "未能识别到屏幕文字"
@@ -239,15 +254,129 @@ class FloatingService : Service() {
             }
         }
 
-        linearLayout.addView(searchButton)
-        linearLayout.addView(resultTextView)
-        floatingView = linearLayout
+        // 配置关闭按钮
+        closeButton.apply {
+            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_close_clear_cancel, 0, 0, 0)
+            text = ""
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setOnClickListener {
+                stopSelf()
+            }
+        }
 
-        setupDragListener(linearLayout)
+        // 配置隐藏按钮 (眼睛图标)
+        toggleButton.apply {
+            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
+            text = ""
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setOnClickListener {
+                isMinimized = !isMinimized
+                if (isMinimized) {
+                    // 折叠隐藏状态
+                    resultTextView?.visibility = View.GONE
+                    searchButton.visibility = View.GONE
+                    closeButton.visibility = View.GONE
+                    text = "睁眼"
+                    setTextColor(android.graphics.Color.GREEN)
+                } else {
+                    // 展开状态
+                    resultTextView?.visibility = View.VISIBLE
+                    searchButton.visibility = View.VISIBLE
+                    closeButton.visibility = View.VISIBLE
+                    text = ""
+                }
+                try {
+                    windowManager.updateViewLayout(floatingView, layoutParams)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        }
+
+        val params = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            setMargins(10, 0, 10, 0)
+        }
+
+        buttonBar.addView(searchButton, params)
+        buttonBar.addView(toggleButton, params)
+        buttonBar.addView(closeButton, params)
+
+        mainContainer.addView(buttonBar)
+        floatingView = mainContainer
+
+        // 🌟【核心修复：智能多目标绑定】
+        // 彻底解决由于子View拦截导致的无法拖动，确保点哪都能拖动，且不影响按钮正常点击
+        applySmartDragListener(mainContainer)
+        applySmartDragListener(resultTextView!!)
+        applySmartDragListener(searchButton)
+        applySmartDragListener(toggleButton)
+        applySmartDragListener(closeButton)
+
         windowManager.addView(floatingView, layoutParams)
     }
 
-    // ✨ 本地题库模糊搜索匹配核心算法
+    // ✨ 智能高级手势拖拽适配器
+    private fun applySmartDragListener(view: View) {
+        view.setOnTouchListener(object : View.OnTouchListener {
+            private var initialX: Int = 0
+            private var initialY: Int = 0
+            private var initialTouchX: Float = 0f
+            private var initialTouchY: Float = 0f
+            private var isClickEvent = true
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                if (floatingView == null) return false
+
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = layoutParams.x
+                        initialY = layoutParams.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        isClickEvent = true
+                        // Button 必须返回 true 拦截按下状态，否则收不到随后的 MOVE 与 UP 事件
+                        return v is Button
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val deltaX = (event.rawX - initialTouchX).toInt()
+                        val deltaY = (event.rawY - initialTouchY).toInt()
+
+                        // 设定 10 像素抖动过滤阈值，超过 10 像素则严格转为拖动，取消点击状态
+                        if (abs(deltaX) > 10 || abs(deltaY) > 10) {
+                            isClickEvent = false
+                        }
+
+                        if (!isClickEvent) {
+                            layoutParams.x = initialX + deltaX
+                            layoutParams.y = initialY + deltaY
+
+                            layoutParams.width = WindowManager.LayoutParams.WRAP_CONTENT
+                            layoutParams.height = WindowManager.LayoutParams.WRAP_CONTENT
+
+                            try {
+                                windowManager.updateViewLayout(floatingView, layoutParams)
+                            } catch (e: Exception) {
+                                e.printStackTrace()
+                            }
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (isClickEvent) {
+                            // 若没有滑动，说明用户仅仅是想触发常规点击
+                            v.performClick()
+                        }
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+    }
+
     private fun matchAndShowAnswer(ocrText: String) {
         if (questionBank.isEmpty()) return
 
@@ -255,20 +384,13 @@ class FloatingService : Service() {
         var maxLcsLength = 0
         var bestMatchRatio = 0.0
 
-        // 预处理 OCR 文本：去掉所有标点符号和空白，只留核心汉字和字母
         val cleanOcr = ocrText.replace("[\\s\\p{Punct}\\p{IsPunctuation}]".toRegex(), "")
 
         for (item in questionBank) {
-            // 预处理题库题干
             val cleanQ = item.q.replace("[\\s\\p{Punct}\\p{IsPunctuation}]".toRegex(), "")
-
-            // 计算两者的最长公共子序列长度
             val lcsLength = computeLCS(cleanOcr, cleanQ)
-
-            // 计算相似度比例 = 公共子序列长度 / 题库题目的总长度
             val ratio = lcsLength.toDouble() / cleanQ.length
 
-            // 策略：优先选择连续匹配字数最多，且相似度比例最高的题目
             if (lcsLength > maxLcsLength || (lcsLength == maxLcsLength && ratio > bestMatchRatio)) {
                 maxLcsLength = lcsLength
                 bestMatchRatio = ratio
@@ -276,9 +398,6 @@ class FloatingService : Service() {
             }
         }
 
-        // 🛠️ 设定严格的防瞎配阈值：
-        // 1. 最长公共子序列至少要有 6 个字相同
-        // 2. 相似度比例至少要达到 40% 以上（防止题目太长导致强行匹配）
         if (bestMatchQuestion != null && maxLcsLength >= 6 && bestMatchRatio >= 0.4) {
             val sb = StringBuilder()
             sb.append("📌 最佳匹配题干 (相似度: ${(bestMatchRatio * 100).toInt()}%):\n")
@@ -297,7 +416,6 @@ class FloatingService : Service() {
             sb.append("🔥 正确答案: ").append(ans).append("\n")
             sb.append("------------------------\n")
 
-            // 渲染选项并精准高亮
             for (i in options.indices) {
                 val optionLetter = ('A' + i).toString()
                 if (ans.contains(optionLetter)) {
@@ -310,18 +428,16 @@ class FloatingService : Service() {
             resultTextView?.text = sb.toString()
         } else {
             resultTextView?.text = "🔍 未能在题库中找到高度相似的题目\n\n" +
-                    "💡 提示：请确保悬浮窗未遮挡完整题干。\n" +
-                    "(📸 OCR 识别到: ${if(ocrText.length > 30) ocrText.take(30)+"..." else ocrText})"
+                    "💡 请确保悬浮窗未遮挡完整题干。\n" +
+                    "(📸 识别到: ${if(ocrText.length > 20) ocrText.take(20)+"..." else ocrText})"
         }
     }
 
-    // ✨ 标准动态规划实现最长公共子序列 (LCS)
     private fun computeLCS(str1: String, str2: String): Int {
         val n = str1.length
         val m = str2.length
         if (n == 0 || m == 0) return 0
 
-        // 空间优化：使用一维数组降低内存开销
         var dp = IntArray(m + 1)
         for (i in 1..n) {
             var prev = 0
@@ -336,36 +452,6 @@ class FloatingService : Service() {
             }
         }
         return dp[m]
-    }
-
-    // 拖动监听逻辑
-    private fun setupDragListener(view: View) {
-        view.setOnTouchListener(object : View.OnTouchListener {
-            private var initialX: Int = 0
-            private var initialY: Int = 0
-            private var initialTouchX: Float = 0f
-            private var initialTouchY: Float = 0f
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = layoutParams.x
-                        initialY = layoutParams.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        layoutParams.x = initialX + (event.rawX - initialTouchX).toInt()
-                        layoutParams.y = initialY + (event.rawY - initialTouchY).toInt()
-                        if (floatingView != null) {
-                            windowManager.updateViewLayout(floatingView, layoutParams)
-                        }
-                        return true
-                    }
-                }
-                return false
-            }
-        })
     }
 
     private fun captureCurrentScreen(): Bitmap? {
