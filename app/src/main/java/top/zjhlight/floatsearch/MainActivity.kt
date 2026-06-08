@@ -28,29 +28,17 @@ import androidx.core.net.toUri
 import androidx.core.content.edit
 import androidx.core.content.IntentCompat
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.dp
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -91,7 +79,7 @@ fun MainScreen(
             onClick = { onPickTikuFile() },
             modifier = Modifier.fillMaxWidth().height(50.dp)
         ) {
-            Text(text = "第二步：📂 导入本地题库文件", fontSize = 15.sp)
+            Text(text = "第二步：导入本地题库文件", fontSize = 15.sp)
         }
 
         // 实时提示题库导入状态
@@ -108,7 +96,7 @@ fun MainScreen(
             onClick = { onStartService() },
             modifier = Modifier.fillMaxWidth().height(50.dp)
         ) {
-            Text(text = "第三步：🚀 开启悬浮窗搜题服务", fontSize = 15.sp)
+            Text(text = "第三步：开启悬浮窗搜题服务", fontSize = 15.sp)
         }
     }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -161,12 +149,12 @@ fun MainScreen(
                         TextButton(
                             onClick = { isConfiguringBackground = true },
                             colors = ButtonDefaults.textButtonColors(contentColor = if(isConfiguringBackground) MaterialTheme.colorScheme.primary else Color.Gray)
-                        ) { Text("🌌 悬浮窗背景", style = MaterialTheme.typography.titleMedium) }
+                        ) { Text("悬浮窗颜色", style = MaterialTheme.typography.titleMedium) }
 
                         TextButton(
                             onClick = { isConfiguringBackground = false },
                             colors = ButtonDefaults.textButtonColors(contentColor = if(!isConfiguringBackground) MaterialTheme.colorScheme.primary else Color.Gray)
-                        ) { Text("✍️ 文字/图标", style = MaterialTheme.typography.titleMedium) }
+                        ) { Text("文字颜色", style = MaterialTheme.typography.titleMedium) }
                     }
                 },
                 text = {
@@ -201,7 +189,7 @@ fun MainScreen(
                                 .background(currentBgColor, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("实时预览效果文字 👁️", color = currentTextColor, style = MaterialTheme.typography.bodyMedium)
+                            Text("实时预览效果文字", color = currentTextColor, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 },

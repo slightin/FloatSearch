@@ -39,6 +39,13 @@ import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import androidx.core.graphics.toColorInt
 import kotlin.math.abs
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.graphics.Typeface
+import android.graphics.Color
 
 // 🛠️ 定义题目数据结构
 data class Question(
@@ -236,7 +243,7 @@ class FloatingService : Service() {
                     // 渲染与通知反馈
                     mainHandler.post {
                         if (successCount > 0) {
-                            val msg = "🎉 成功导入 $successCount 道题目！"
+                            val msg = "题库中有 $successCount 道题目"
                             updateNoticeText(msg)
                             android.widget.Toast.makeText(this@FloatingService, msg, android.widget.Toast.LENGTH_LONG).show()
                         } else {
@@ -530,34 +537,79 @@ class FloatingService : Service() {
         }
 
         if (bestMatchQuestion != null && maxLcsLength >= 6 && bestMatchRatio >= 0.4) {
-            val sb = StringBuilder()
-            sb.append("📌 最佳匹配题干 (相似度: ${(bestMatchRatio * 100).toInt()}%):\n")
-                .append(bestMatchQuestion.q).append("\n\n")
-
             val ans = bestMatchQuestion.ans.uppercase().trim()
             val options = bestMatchQuestion.a
+            val similarityText = "  (相似度: ${(bestMatchRatio * 100).toInt()}%)"
 
-//            sb.append("💡 题型: ")
-//            when {
-//                options.size == 2 && (options.contains("对") || options.contains("错") || options.contains("正确") || options.contains("错误")) -> sb.append("【判断题】\n")
-//                ans.length > 1 -> sb.append("【多选题】\n")
-//                else -> sb.append("【单选题】\n")
-//            }
+            // 🌟 使用 SpannableStringBuilder 构建富文本
+            val ssb = SpannableStringBuilder()
 
-            sb.append("🔥 正确答案: ").append(ans).append("\n")
-            sb.append("------------------------\n")
+            // 1️⃣ 第一步：拼接核心大字号答案
+            val answerLine = ans
+            ssb.append(answerLine)
+
+            // 给【🔥 答案: X】加粗、放大（这里设为 24sp，你可以根据实际视觉效果调整）
+            ssb.setSpan(
+                AbsoluteSizeSpan(24, true), // true 表示单位是 sp
+                0,
+                answerLine.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            ssb.setSpan(
+                StyleSpan(Typeface.BOLD),
+                0,
+                answerLine.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+
+            // 2️⃣ 第二步：在答案右边紧接着拼接正常字号的相似度
+            val similarityStart = ssb.length
+            ssb.append(similarityText).append("\n")
+
+            // 强制指定相似度为正常字号（14sp）和普通粗细、灰色
+            ssb.setSpan(
+                AbsoluteSizeSpan(14, true),
+                similarityStart,
+                ssb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            ssb.setSpan(
+                StyleSpan(Typeface.NORMAL),
+                similarityStart,
+                ssb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+
+            // 分割线
+            ssb.append("------------------------\n")
+
+            // 3️⃣ 第三步：拼接原题干与选项（均为正常字号 14sp）
+            val infoStart = ssb.length
+
+            ssb.append(bestMatchQuestion.q).append("\n\n")
 
             for (i in options.indices) {
                 val optionLetter = ('A' + i).toString()
                 if (ans.contains(optionLetter)) {
-                    sb.append(" [").append(optionLetter).append("] ").append(options[i]).append(" ⭐\n")
+                    ssb.append(" [").append(optionLetter).append("] ").append(options[i]).append(" ⭐\n")
                 } else {
-                    sb.append(" [").append(optionLetter).append("] ").append(options[i]).append("\n")
+                    ssb.append(" [").append(optionLetter).append("] ").append(options[i]).append("\n")
                 }
             }
 
-            resultTextView?.text = sb.toString()
+            // 将分割线以下的所有文字统一设为正常 14sp 大小
+            ssb.setSpan(
+                AbsoluteSizeSpan(14, true),
+                infoStart,
+                ssb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+
+            // 🌟 最后把富文本直接灌入 TextView
+            resultTextView?.text = ssb
+
         } else {
+            // 未找到题目的普通文本保持原样
             resultTextView?.text = "🔍 未能在题库中找到高度相似的题目\n\n" +
                     "💡 请确保悬浮窗未遮挡完整题干。\n" +
                     "(📸 识别到: ${if(ocrText.length > 20) ocrText.take(20)+"..." else ocrText})"
