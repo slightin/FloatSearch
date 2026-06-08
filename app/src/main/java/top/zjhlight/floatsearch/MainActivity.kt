@@ -42,7 +42,7 @@ fun MainScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "欢迎使用悬浮窗搜题助手",
+            text = "欢迎使用轻浮搜题",
             fontSize = 20.sp,
             modifier = Modifier.padding(bottom = 32.dp)
         )
@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
 
                         // 正常的持久化路径保存
                         val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
-                        prefs.edit().putString("LAST_TIKU_URI", uri.toString()).apply()
+                        prefs.edit { putString("LAST_TIKU_URI", uri.toString()) }
 
                         Toast.makeText(this, "题库加载成功并已永久锁定", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {

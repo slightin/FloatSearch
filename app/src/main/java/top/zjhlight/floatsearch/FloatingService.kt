@@ -229,71 +229,66 @@ class FloatingService : Service() {
         val toggleButton = Button(this)
 
         // 配置搜题按钮
+        // 配置搜题按钮（完美统一为纯透明图标风格）
+// 1. 配置搜题按钮（强行居中，只留图标）
         searchButton.apply {
+            text = "" // 清空文字
+            // 图标放在第一个参数（Left），其余为 0
             setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_search, 0, 0, 0)
-            text = " 搜题"
-            textSize = 12f
-            setTextColor(android.graphics.Color.WHITE)
-            setBackgroundColor("#FF007AFF".toColorInt())
-            setPadding(20, 10, 20, 10)
-            setOnClickListener {
-                if (questionBank.isEmpty()) {
-                    resultTextView?.text = "❌ 错误：请先在App主页导入题库！"
-                    return@setOnClickListener
-                }
-                resultTextView?.text = "🔍 正在捕捉屏幕..."
-                val bitmap = captureCurrentScreen()
-                if (bitmap != null) {
-                    val image = InputImage.fromBitmap(bitmap, 0)
-                    recognizer.process(image)
-                        .addOnSuccessListener { visionText ->
-                            val ocrText = visionText.text.replace("\\s+".toRegex(), "")
-                            if (ocrText.isNotBlank()) {
-                                matchAndShowAnswer(ocrText)
-                            } else {
-                                resultTextView?.text = "未能识别到屏幕文字"
-                            }
-                        }
-                        .addOnFailureListener { e ->
-                            resultTextView?.text = "OCR 出错: ${e.localizedMessage}"
-                        }
-                } else {
-                    resultTextView?.text = "截图失败，请重试"
-                }
-            }
+            setBackgroundColor(android.graphics.Color.TRANSPARENT) // 纯透明
+            gravity = Gravity.CENTER // 强行居中
+            setPadding(0, 0, 0, 0)   // 清空内边距，防止挤压图标
         }
 
-        // 配置关闭按钮
+        // 2. 配置关闭按钮（保持一模一样）
         closeButton.apply {
-            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_close_clear_cancel, 0, 0, 0)
             text = ""
+            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_close_clear_cancel, 0, 0, 0)
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            setOnClickListener {
-                stopSelf()
-            }
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { stopSelf() }
         }
 
-        // 配置隐藏按钮 (眼睛图标)
+        // 3. 配置隐藏按钮 (眼睛图标)
+        // 配置隐藏按钮 (纯眼睛图标，拒绝汉字污染)
         toggleButton.apply {
             setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
-            text = ""
+            text = "" // 确保初始没有文字
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+
             setOnClickListener {
                 isMinimized = !isMinimized
                 if (isMinimized) {
-                    // 折叠隐藏状态
+                    // 【折叠隐藏状态】
                     resultTextView?.visibility = View.GONE
                     searchButton.visibility = View.GONE
                     closeButton.visibility = View.GONE
+
+                    // ✨ 核心修改：保持 text 为空，不显示任何汉字
                     text = ""
-                    setTextColor(android.graphics.Color.GREEN)
+                    // ✨ 视觉联动：折叠后把眼睛图标染成醒目的绿色，提示它现在正处于“盲眼守护”状态
+                    setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.GREEN)
+                    }
                 } else {
-                    // 展开状态
+                    // 【展开状态】
                     resultTextView?.visibility = View.VISIBLE
                     searchButton.visibility = View.VISIBLE
                     closeButton.visibility = View.VISIBLE
+
                     text = ""
+                    // ✨ 恢复状态：眼睛图标恢复成最初的乳白色/系统默认色
+                    setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+                    }
                 }
+
+                // 刷新布局物理热区
                 try {
                     windowManager.updateViewLayout(floatingView, layoutParams)
                 } catch (e: Exception) {
@@ -301,13 +296,45 @@ class FloatingService : Service() {
                 }
             }
         }
-
-        val params = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            setMargins(10, 0, 10, 0)
+        // 🌟 4. 关键所在：在组装工具栏时，强行给这三个按钮规定一模一样的“硬核正方形体积”
+        // 100x100 像素既精致，又拥有非常舒服的防误触点击热区
+        val params = LinearLayout.LayoutParams(100, 100).apply {
+            setMargins(15, 0, 15, 0) // 按钮和按钮之间的左右间距
         }
+
+        // 绑定点击（因为 searchButton 的 onClick 被抽离出来了，这里原封不动保留）
+        searchButton.setOnClickListener {
+            if (questionBank.isEmpty()) {
+                resultTextView?.text = "❌ 错误：请先在App主页导入题库！"
+                return@setOnClickListener
+            }
+            resultTextView?.text = "🔍 正在捕捉屏幕..."
+            val bitmap = captureCurrentScreen()
+            if (bitmap != null) {
+                val image = InputImage.fromBitmap(bitmap, 0)
+                recognizer.process(image)
+                    .addOnSuccessListener { visionText ->
+                        val ocrText = visionText.text.replace("\\s+".toRegex(), "")
+                        if (ocrText.isNotBlank()) {
+                            matchAndShowAnswer(ocrText)
+                        } else {
+                            resultTextView?.text = "未能识别到屏幕文字"
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        resultTextView?.text = "OCR 出错: ${e.localizedMessage}"
+                    }
+            } else {
+                resultTextView?.text = "截图失败，请重试"
+            }
+        }
+
+//        val params = LinearLayout.LayoutParams(
+//            LinearLayout.LayoutParams.WRAP_CONTENT,
+//            LinearLayout.LayoutParams.WRAP_CONTENT
+//        ).apply {
+//            setMargins(10, 0, 10, 0)
+//        }
 
         buttonBar.addView(searchButton, params)
         buttonBar.addView(toggleButton, params)
@@ -325,6 +352,7 @@ class FloatingService : Service() {
         applySmartDragListener(closeButton)
 
         windowManager.addView(floatingView, layoutParams)
+        warmUpOcrEngine()
     }
 
     // ✨ 智能高级手势拖拽适配器
@@ -518,6 +546,22 @@ class FloatingService : Service() {
         } else {
             startForeground(1, notification)
         }
+    }
+
+    private fun warmUpOcrEngine() {
+        // 1. 在后台偷偷创建一张 1x1 像素的极小空白图片
+        val dummyBitmap = createBitmap(1, 1)
+        val dummyImage = InputImage.fromBitmap(dummyBitmap, 0)
+
+        // 2. 强行让 OCR 引擎跑一次识别
+        recognizer.process(dummyImage)
+            .addOnSuccessListener {
+                // 预热成功！此时模型已经被硬生生加载到内存里了
+                dummyBitmap.recycle() // 释放内存
+            }
+            .addOnFailureListener {
+                dummyBitmap.recycle()
+            }
     }
 
     override fun onDestroy() {
