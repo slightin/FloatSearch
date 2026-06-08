@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.core.content.edit
+import androidx.core.content.IntentCompat
 
 @Composable
 fun MainScreen(
@@ -93,7 +94,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         mediaProjectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-
+        // 🌟 核心拦截：检查是不是由“分享”或“其他应用打开”唤醒的
+        handleIncomingIntent(intent)
         setContent {
             // 用 Compose 内部的状态管理来驱动界面的文本刷新
             var tikuStatusText by remember { mutableStateOf("⚠️ 当前未导入题库，请先选择题库文件") }
@@ -192,6 +194,62 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+            }
+        }
+    }
+    // 🌟 每次打开或者有新 Intent 传进来时都会触发（防止 App 在后台时拦截失效）
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    // ✨ 核心天降文件处理器
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        val type = intent.type
+
+        var fileUri: Uri? = null
+
+        // 1. 判断是“分享”过来的文件还是“用其他应用打开”的文件
+        if (Intent.ACTION_SEND == action && type != null) {
+            // 🌟 完美修复：使用 IntentCompat 自动做版本判断与安全强转，支持所有 Android 版本
+            fileUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+
+        } else if (Intent.ACTION_VIEW == action) {
+            // 使用其他应用打开的情况下，Uri 就是 intent.data 本身
+            fileUri = intent.data
+        }
+
+        // 2. 如果成功抓到了外界传过来的题库 Uri
+        if (fileUri != null) {
+            try {
+                // 🌟 关键防御：有些三方应用传递过来的临时特权需要我们强行登记为持久化特权
+                val takeFlags: Int = intent.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (takeFlags != 0) {
+                    try {
+                        contentResolver.takePersistableUriPermission(fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (e: Exception) {
+                        // 某些应用分享过来的流不给续期，捕获即可，不影响本次单次读取
+                        e.printStackTrace()
+                    }
+                }
+
+                // 🌟 写入持久化冷存储，这样 Service 和下次打开都能秒读取
+                val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
+                prefs.edit { putString("LAST_TIKU_URI", fileUri.toString()) }
+
+                // 🌟 弹出友好提示，告知用户软件已经无缝接管了题库
+                val fileName = fileUri.lastPathSegment?.substringAfterLast("/") ?: "外部导入题库.txt"
+                Toast.makeText(this, "📥 成功通过系统接管题库：$fileName", Toast.LENGTH_LONG).show()
+
+                // ✨ 【联动微调】：如果你的 Compose 界面里定义了控制状态的变量，可以在这里顺手更新它
+                // 比如你在 setContent 里如果有全局变量：selectedTikuUri = fileUri
+
+            } catch (e: Exception) {
+                e.printStackTrace()
+                Toast.makeText(this, "解析外部题库失败: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
             }
         }
     }
