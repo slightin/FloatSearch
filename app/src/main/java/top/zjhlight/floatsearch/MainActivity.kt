@@ -201,10 +201,10 @@ fun MainScreen(
                             val bgHex = String.format("#%08X", currentBgColor.toArgb())
                             val textHex = String.format("#%08X", currentTextColor.toArgb())
 
-                            prefs.edit()
-                                .putString("FLOAT_BG_COLOR", bgHex)
-                                .putString("FLOAT_TEXT_COLOR", textHex)
-                                .apply()
+                            prefs.edit {
+                                putString("FLOAT_BG_COLOR", bgHex)
+                                    .putString("FLOAT_TEXT_COLOR", textHex)
+                            }
 
                             showSettingsDialog = false
                         }
@@ -373,7 +373,7 @@ class MainActivity : ComponentActivity() {
             ) { uri: Uri? ->
                 if (uri != null) {
                     // 🌟 1. 先进行严苛的格式审查，不盲目保存
-                    val isLegit = checkTikuCountAndToast(uri)
+                    val isLegit = checkTikuCountAndSaveToPrivate(uri)
 
                     if (isLegit) {
                         // 🌟 2. 只有审查通过了，才允许执行锁定权限和写入冷存储
@@ -441,10 +441,19 @@ class MainActivity : ComponentActivity() {
                                 Toast.makeText(this@MainActivity, "请先开启第一步的悬浮窗权限", Toast.LENGTH_SHORT).show()
                                 return@MainScreen
                             }
-                            if (selectedTikuUri == null) {
+
+                            // 闭着眼睛拿固定的安全本地路径
+                            val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
+                            val finalUriString = prefs.getString("TIKU_URI", null)
+
+                            if (finalUriString.isNullOrEmpty()) {
                                 Toast.makeText(this@MainActivity, "❌ 请先执行第二步导入题库文件！", Toast.LENGTH_SHORT).show()
                                 return@MainScreen
                             }
+
+                            val safeUri = finalUriString.toUri()
+                            selectedTikuUri = safeUri
+
                             // 触发系统录屏授权弹窗
                             val captureIntent = mediaProjectionManager.createScreenCaptureIntent()
                             recordScreenLauncher.launch(captureIntent)
@@ -471,56 +480,35 @@ class MainActivity : ComponentActivity() {
 
         // 1. 判断是“分享”过来的文件还是“用其他应用打开”的文件
         if (Intent.ACTION_SEND == action && type != null) {
-            // 🌟 完美修复：使用 IntentCompat 自动做版本判断与安全强转，支持所有 Android 版本
             fileUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-
         } else if (Intent.ACTION_VIEW == action) {
-            // 使用其他应用打开的情况下，Uri 就是 intent.data 本身
             fileUri = intent.data
         }
 
         // 2. 如果成功抓到了外界传过来的题库 Uri
         if (fileUri != null) {
-            // 🌟 1. 先验货
-            val isLegit = checkTikuCountAndToast(fileUri)
-
-            if (isLegit) {
-                // 🌟 2. 验货通过，执行持久化封签
-                try {
-                    val takeFlags: Int = intent.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    if (takeFlags != 0) {
-                        try { contentResolver.takePersistableUriPermission(fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: Exception) {}
-                    }
-
-                    // 写入持久化冷存储
-                    val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
-                    prefs.edit { putString("LAST_TIKU_URI", fileUri.toString()) }
-
-                    // 如果有界面变量，也可以在这里更新
-                    // selectedTikuUri = fileUri
-
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            } else {
-                // 🌟 3. 验货失败，直接拒绝。本地冷存储里依然保留着上一次那个健康的旧题库路径
-            }
+            // 🌟 只需要执行这一行！
+            // 内部如果验货成功，会自动把文件克隆到沙盒，并把安全的 file:// 路径写入 TikuPrefs 账本
+            checkTikuCountAndSaveToPrivate(fileUri)
         }
     }
     // 🌟 新增：专门在主界面即时清点文本题库数量的侦察兵方法
-    private fun checkTikuCountAndToast(uri: Uri): Boolean {
+    // 🌟 核心：不仅验货，而且只要成功，就立刻强行深度复制覆盖本地沙盒，彻底洗白路径！
+    private fun checkTikuCountAndSaveToPrivate(uri: Uri): Boolean {
         try {
             var successCount = 0
             var currentQ = ""
             var currentType = ""
+            val tempLines = mutableListOf<String>()
 
+            // 1. 先把内容读出来进行格式审查
             contentResolver.openInputStream(uri)?.use { inputStream ->
                 java.io.BufferedReader(java.io.InputStreamReader(inputStream)).use { reader ->
                     reader.forEachLine { originalLine ->
+                        tempLines.add(originalLine)
                         val line = originalLine.trim()
                         if (line.isEmpty()) return@forEachLine
 
-                        // 智能拦截 JSONL
                         if (line.startsWith("{") && line.endsWith("}")) {
                             try {
                                 val json = org.json.JSONObject(line)
@@ -528,8 +516,6 @@ class MainActivity : ComponentActivity() {
                             } catch (e: Exception) {}
                             return@forEachLine
                         }
-
-                        // 纯文本状态机
                         if (line.startsWith("[") && line.endsWith("]")) {
                             currentType = line.substring(1, line.length - 1)
                             return@forEachLine
@@ -540,18 +526,36 @@ class MainActivity : ComponentActivity() {
                             return@forEachLine
                         }
                         if (line.matches(Regex("^[A-F][\\.、：:].*"))) return@forEachLine
-
                         currentQ = if (currentQ.isEmpty()) line else "$currentQ\n$line"
                     }
                 }
             }
 
-            return if (successCount > 0) {
+            // 2. 如果验票通过，立刻据为己有，写入固定名字的私有文件
+            if (successCount > 0) {
+                val privateFile = java.io.File(filesDir, "current_tiku_bank.db")
+                if (privateFile.exists()) { privateFile.delete() }
+
+                // 重新开流写入本地私有存储
+                contentResolver.openInputStream(uri)?.use { input ->
+                    java.io.FileOutputStream(privateFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+
+                // 🌟 统一天下：将两边能用到的 Key，全部锁死为这个安全的私有 file:// 路径！
+                val safeUriString = privateFile.toUri().toString()
+                val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
+                prefs.edit {
+                    putString("LAST_TIKU_URI", safeUriString)
+                    putString("TIKU_URI", safeUriString)
+                }
+
                 Toast.makeText(this, "🎉 题库格式正确！成功导入 $successCount 道题", Toast.LENGTH_LONG).show()
-                true // 🌟 验票通过
+                return true
             } else {
                 Toast.makeText(this, "❌ 导入失败：未解析到合法的题目，已拒绝替换历史题库！", Toast.LENGTH_LONG).show()
-                false // 🌟 严厉拒绝
+                return false
             }
         } catch (e: Exception) {
             e.printStackTrace()

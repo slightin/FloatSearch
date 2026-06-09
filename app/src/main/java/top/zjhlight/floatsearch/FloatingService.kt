@@ -42,10 +42,11 @@ import kotlin.math.abs
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
-import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.graphics.Typeface
-import android.graphics.Color
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
 
 // 🛠️ 定义题目数据结构
 data class Question(
@@ -74,6 +75,7 @@ class FloatingService : Service() {
     // 内存题库缓存
     private val questionBank = mutableListOf<Question>()
     private var isWindowLayerCreated = false
+    private var currentLoadedUriString: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -103,11 +105,14 @@ class FloatingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 🌟 1. 无论是不是重复启动，只要传了新题库 URI，就立刻加载更新（不受录屏限制限制）
+        // 🌟 1. 无论是不是重复启动，只要传了新题库 URI，就立刻加载更新
         val fileUriString = intent?.getStringExtra("TIKU_URI")
         if (fileUriString != null) {
             try {
+                // 🌟 悬浮窗服务变聪明了：只要主页传进来的路径（或者是重复启动但内容变了），我们就加载
+                // 为了防止主页覆盖了本地文件但路径名没变导致不刷新的问题，我们强制要求：只要是显式传了 TIKU_URI 进来，直接无条件重新加载最新的文件！
                 loadQuestionBank(fileUriString.toUri())
+                currentLoadedUriString = fileUriString
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -121,7 +126,7 @@ class FloatingService : Service() {
             intent?.getParcelableExtra("SCREEN_CAPTURE_INTENT")
         }
 
-        // 🌟 2. 核心防线：只有在第一次启动、媒体投影处于未初始化（null）状态时，才允许建立录屏通道和悬浮窗
+        // 🌟 2. 核心防线：只有在第一次启动时，才允许建立录屏通道和悬浮窗
         if (resultData != null && mediaProjection == null) {
             try {
                 val mpManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -144,15 +149,13 @@ class FloatingService : Service() {
                     imageReader.surface, null, null
                 )
 
-                // 🌟 3. 生产并初始化所有的原生 View 组件（此时 lateinit 变量 searchButton 等被安全赋值）
                 showFloatingWindow()
 
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         } else {
-            // 🌟 4. 如果悬浮窗和录屏早已健在（mediaProjection != null），说明这次进入是由于用户在主界面改了颜色、或者触发了其他动作。
-            // 我们安全地绕过录屏初始化，只帮它把持久化色盘里的新衣服穿上，完美实现“下次启动或即时重绘生效”！
+            // 🌟 3. 如果悬浮窗早已健在，只做色彩即时重绘
             applyCustomColors()
         }
 
@@ -163,8 +166,16 @@ class FloatingService : Service() {
         try {
             questionBank.clear()
 
-            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            try { contentResolver.takePersistableUriPermission(uri, takeFlags) } catch (e: Exception) {}
+            // 🚨 完美拆除地雷：只有当路径属于文档选择器（满足 content 且非微信分享）时，才允许申请持久权限
+            // 如果是本地 file:// 沙盒路径，或者微信临时路径，直接跳过此行，防止崩溃跳出
+            if (uri.scheme == "content" && uri.host == "com.android.externalstorage.documents") {
+                try {
+                    val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    contentResolver.takePersistableUriPermission(uri, takeFlags)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
 
             contentResolver.openInputStream(uri)?.use { inputStream ->
                 BufferedReader(InputStreamReader(inputStream)).use { reader ->
@@ -189,16 +200,15 @@ class FloatingService : Service() {
                                 for (i in 0 until aArray.length()) {
                                     aList.add(aArray.getString(i))
                                 }
-                                // 解析成功直接塞入内核
                                 questionBank.add(Question(q, aList, ans))
                                 successCount++
                             } catch (e: Exception) {
                                 e.printStackTrace()
                             }
-                            return@forEachLine // 搞定，直接收工看下一行
+                            return@forEachLine
                         }
 
-                        // ─── 2. 依然保留并兼容你的新版文本格式 ───
+                        // ─── 2. 智能文本格式解析 ───
                         if (line.startsWith("[") && line.endsWith("]")) {
                             currentType = line.substring(1, line.length - 1)
                             return@forEachLine
@@ -247,9 +257,8 @@ class FloatingService : Service() {
                             updateNoticeText(msg)
                             android.widget.Toast.makeText(this@FloatingService, msg, android.widget.Toast.LENGTH_LONG).show()
                         } else {
-                            val errorMsg = "❌ 导入失败：未识别到合法的 JSONL 或标准文本题库。"
+                            val errorMsg = "❌ 导入失败：未识别到合法的题库格式。"
                             updateNoticeText(errorMsg)
-                            android.widget.Toast.makeText(this@FloatingService, errorMsg, android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -259,9 +268,39 @@ class FloatingService : Service() {
             mainHandler.post {
                 val failMsg = "⚠️ 题库读取崩溃: ${e.localizedMessage}"
                 updateNoticeText(failMsg)
-                android.widget.Toast.makeText(this, failMsg, android.widget.Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    // 🌟 将外部共享过来的临时 URI 深度拷贝到本地私有目录，彻底摆脱外部权限枷锁
+    private fun saveUriToPrivateStorage(uri: Uri): Uri? {
+        try {
+            val inputStream: InputStream? = contentResolver.openInputStream(uri)
+            if (inputStream != null) {
+                // 在本 App 的私有沙盒内建立一个固定命名的题库缓存文件
+                val cacheFile = File(filesDir, "current_tiku_bank.db")
+
+                // 如果之前有老题库，直接覆盖它
+                if (cacheFile.exists()) { cacheFile.delete() }
+
+                val outputStream = FileOutputStream(cacheFile)
+                val buffer = ByteArray(4 * 1024) // 4KB 缓冲区
+                var bytesRead: Int
+                while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                    outputStream.write(buffer, 0, bytesRead)
+                }
+
+                outputStream.flush()
+                outputStream.close()
+                inputStream.close()
+
+                // 返回我们自己沙盒文件的安全 Uri
+                return cacheFile.toUri()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        return null
     }
 
     private var resultTextView: TextView? = null
