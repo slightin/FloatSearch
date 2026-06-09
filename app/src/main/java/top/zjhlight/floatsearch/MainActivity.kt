@@ -43,6 +43,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.core.graphics.toColorInt
 
 @Composable
 fun MainScreen(
@@ -103,10 +104,6 @@ fun MainScreen(
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE) }
 
-// 临时记录用户在弹窗里点选的当前颜色（用于加个边框高亮视觉反馈）
-    var currentBgByPrefs by remember { mutableStateOf(prefs.getString("FLOAT_BG_COLOR", "#CC000000")) }
-    var currentTextByPrefs by remember { mutableStateOf(prefs.getString("FLOAT_TEXT_COLOR", "#FFFFFF")) }
-
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.BottomEnd // 锁死在右下角
@@ -126,15 +123,15 @@ fun MainScreen(
             val initialTextHex = prefs.getString("FLOAT_TEXT_COLOR", "#FFFFFF") ?: "#FFFFFF"
 
             // ─── 状态管理解析 ───
-            val parsedBgColor = android.graphics.Color.parseColor(initialBgHex)
+            val parsedBgColor = initialBgHex.toColorInt()
             val bgHsvArray = FloatArray(3).apply { android.graphics.Color.colorToHSV(parsedBgColor, this) }
             var bgHsv by remember { mutableStateOf(bgHsvArray) }
-            var bgAlpha by remember { mutableStateOf(android.graphics.Color.alpha(parsedBgColor) / 255f) }
+            var bgAlpha by remember { mutableFloatStateOf(android.graphics.Color.alpha(parsedBgColor) / 255f) }
 
-            val parsedTextColor = android.graphics.Color.parseColor(initialTextHex)
+            val parsedTextColor = initialTextHex.toColorInt()
             val textHsvArray = FloatArray(3).apply { android.graphics.Color.colorToHSV(parsedTextColor, this) }
             var textHsv by remember { mutableStateOf(textHsvArray) }
-            var textAlpha by remember { mutableStateOf(android.graphics.Color.alpha(parsedTextColor) / 255f) }
+            var textAlpha by remember { mutableFloatStateOf(android.graphics.Color.alpha(parsedTextColor) / 255f) }
 
             var isConfiguringBackground by remember { mutableStateOf(true) }
 
@@ -253,7 +250,7 @@ fun ColorWheel(
                 .fillMaxSize()
                 .pointerInput(Unit) { detectTapGestures { offset -> updateColorFromOffset(offset) } }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
+                    detectDragGestures { change, _ ->
                         change.consume()
                         updateColorFromOffset(change.position)
                     }
@@ -351,48 +348,51 @@ class MainActivity : ComponentActivity() {
         // 🌟 核心拦截：检查是不是由“分享”或“其他应用打开”唤醒的
         handleIncomingIntent(intent)
         setContent {
-            // 用 Compose 内部的状态管理来驱动界面的文本刷新
-            var tikuStatusText by remember { mutableStateOf("⚠️ 当前未导入题库，请先选择题库文件") }
+            // 🌟 1. 初始化时，直接去冷存储里检查有没有历史导入的题数
+            val sharedPrefs = remember { getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE) }
+            val initialCount = remember { sharedPrefs.getInt("TIKU_COUNT", 0) }
 
-// 🌟 新增：在刚打开主界面时，自动去冷存储里检查有没有历史导入记录
+            // 🌟 2. 状态文案直接显示题数
+            var tikuStatusText by remember {
+                mutableStateOf(if (initialCount > 0) "✅ 内存已就绪，当前题库共 ${initialCount} 道题" else "⚠️ 当前未导入题库，请先选择题库文件")
+            }
+
+            // 🌟 3. 自动加载历史记录逻辑微调
             LaunchedEffect(Unit) {
                 val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
                 val savedUriStr = prefs.getString("LAST_TIKU_URI", null)
-                if (savedUriStr != null) {
+                val savedCount = prefs.getInt("TIKU_COUNT", 0)
+                if (savedUriStr != null && savedCount > 0) {
                     val uri = savedUriStr.toUri()
-                    val fileName = uri.lastPathSegment?.substringAfterLast("/") ?: "历史题库.txt"
-                    tikuStatusText = "✅ 已自动加载历史题库：$fileName"
-                    // 更新 Activity 内部的变量，确保不点击按钮直接启动时也能带过去
+                    tikuStatusText = "✅ 已加载题库，当前共 ${savedCount} 道题"
                     selectedTikuUri = uri
                 }
             }
 
-// ✨ 修改文件选择器回调
+            // 🌟 4. 文件选择器回调微调
             val filePickerLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
-                    // 🌟 1. 先进行严苛的格式审查，不盲目保存
-                    val isLegit = checkTikuCountAndSaveToPrivate(uri)
+                    // 调用修改后的函数，直接拿到题数
+                    val count = checkTikuCountAndSaveToPrivate(uri)
 
-                    if (isLegit) {
-                        // 🌟 2. 只有审查通过了，才允许执行锁定权限和写入冷存储
+                    if (count > 0) {
                         try {
+                            // 保留你原有的 takePersistableUriPermission，虽然指向沙盒文件时它会自动跳过，但保留能防止你删错代码
                             val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION
                             contentResolver.takePersistableUriPermission(uri, takeFlags)
 
-                            selectedTikuUri = uri
-                            val fileName = uri.lastPathSegment?.substringAfterLast("/") ?: "tiku.txt"
-                            tikuStatusText = "✅ 已加载题库：$fileName"
+                            // 🌟 统一设置 Activity 的选择变量为本地沙盒绝对路径
+                            val privateFile = java.io.File(filesDir, "current_tiku_bank.db")
+                            selectedTikuUri = privateFile.toUri()
 
-                            // 记录到冷存储
-                            val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
-                            prefs.edit { putString("LAST_TIKU_URI", uri.toString()) }
+                            // 🌟 在 Compose 回调内部修改状态文本，完全不踩耦合的坑
+                            tikuStatusText = "✅ 已加载题库，当前共 ${count} 道题"
+
                         } catch (e: Exception) {
                             e.printStackTrace()
                         }
-                    } else {
-                        // 🌟 3. 审查失败，这里绝不执行任何 prefs.edit() 操作，原本好端端的历史题库路径被完好保留！
                     }
                 }
             }
@@ -494,14 +494,13 @@ class MainActivity : ComponentActivity() {
     }
     // 🌟 新增：专门在主界面即时清点文本题库数量的侦察兵方法
     // 🌟 核心：不仅验货，而且只要成功，就立刻强行深度复制覆盖本地沙盒，彻底洗白路径！
-    private fun checkTikuCountAndSaveToPrivate(uri: Uri): Boolean {
+    // 🌟 保持位置不动，仅升级返回值：成功返回题数，失败或崩溃返回 0
+    private fun checkTikuCountAndSaveToPrivate(uri: Uri): Int {
         try {
             var successCount = 0
             var currentQ = ""
-            var currentType = ""
             val tempLines = mutableListOf<String>()
 
-            // 1. 先把内容读出来进行格式审查
             contentResolver.openInputStream(uri)?.use { inputStream ->
                 java.io.BufferedReader(java.io.InputStreamReader(inputStream)).use { reader ->
                     reader.forEachLine { originalLine ->
@@ -509,58 +508,59 @@ class MainActivity : ComponentActivity() {
                         val line = originalLine.trim()
                         if (line.isEmpty()) return@forEachLine
 
+                        // 1. 拦截并统计 JSONL 格式
                         if (line.startsWith("{") && line.endsWith("}")) {
                             try {
                                 val json = org.json.JSONObject(line)
                                 if (json.has("q") && json.has("ans")) successCount++
-                            } catch (e: Exception) {}
+                            } catch (e: Exception) {e.printStackTrace()}
                             return@forEachLine
                         }
-                        if (line.startsWith("[") && line.endsWith("]")) {
-                            currentType = line.substring(1, line.length - 1)
-                            return@forEachLine
-                        }
+
+                        // 2. 拦截并统计标准文本格式（只要抓到答案且题干不为空，计数+1）
                         if (line.startsWith("答案：") || line.startsWith("答案:")) {
                             if (currentQ.isNotBlank()) successCount++
                             currentQ = ""
                             return@forEachLine
                         }
-                        if (line.matches(Regex("^[A-F][\\.、：:].*"))) return@forEachLine
+
+                        // 过滤选项行
+                        if (line.matches(Regex("^[A-F][.、：:].*"))) return@forEachLine
+
+                        // 累加题干
                         currentQ = if (currentQ.isEmpty()) line else "$currentQ\n$line"
                     }
                 }
             }
 
-            // 2. 如果验票通过，立刻据为己有，写入固定名字的私有文件
             if (successCount > 0) {
                 val privateFile = java.io.File(filesDir, "current_tiku_bank.db")
                 if (privateFile.exists()) { privateFile.delete() }
 
-                // 重新开流写入本地私有存储
                 contentResolver.openInputStream(uri)?.use { input ->
                     java.io.FileOutputStream(privateFile).use { output ->
                         input.copyTo(output)
                     }
                 }
 
-                // 🌟 统一天下：将两边能用到的 Key，全部锁死为这个安全的私有 file:// 路径！
                 val safeUriString = privateFile.toUri().toString()
                 val prefs = getSharedPreferences("TikuPrefs", Context.MODE_PRIVATE)
                 prefs.edit {
                     putString("LAST_TIKU_URI", safeUriString)
                     putString("TIKU_URI", safeUriString)
+                    putInt("TIKU_COUNT", successCount)
                 }
 
                 Toast.makeText(this, "🎉 题库格式正确！成功导入 $successCount 道题", Toast.LENGTH_LONG).show()
-                return true
+                return successCount
             } else {
-                Toast.makeText(this, "❌ 导入失败：未解析到合法的题目，已拒绝替换历史题库！", Toast.LENGTH_LONG).show()
-                return false
+                Toast.makeText(this, "❌ 导入失败：未解析到合法的题目！", Toast.LENGTH_LONG).show()
+                return 0
             }
         } catch (e: Exception) {
             e.printStackTrace()
             Toast.makeText(this, "⚠️ 读取崩溃: ${e.localizedMessage}，拒绝导入！", Toast.LENGTH_LONG).show()
-            return false
+            return 0
         }
     }
 }

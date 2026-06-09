@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val appVersion = "1.2"
+val appVersion = "1.2.1"
 
 android {
     namespace = "top.zjhlight.floatsearch"

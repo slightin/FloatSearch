@@ -44,9 +44,6 @@ import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.StyleSpan
 import android.graphics.Typeface
-import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStream
 
 // 🛠️ 定义题目数据结构
 data class Question(
@@ -236,14 +233,14 @@ class FloatingService : Service() {
                             return@forEachLine
                         }
 
-                        if (line.matches(Regex("^[A-F][\\.、：:].*"))) {
-                            val optionContent = line.replaceFirst(Regex("^[A-F][\\.、：:]\\s*"), "").trim()
+                        if (line.matches(Regex("^[A-F][.、：:].*"))) {
+                            val optionContent = line.replaceFirst(Regex("^[A-F][.、：:]\\s*"), "").trim()
                             currentOptions.add(optionContent)
                             return@forEachLine
                         }
 
                         val cleanLine = if (currentQ.isEmpty()) {
-                            line.replaceFirst(Regex("^\\d+[\\.、\\s]\\s*"), "").trim()
+                            line.replaceFirst(Regex("^\\d+[.、\\s]\\s*"), "").trim()
                         } else {
                             line
                         }
@@ -255,7 +252,7 @@ class FloatingService : Service() {
                         if (successCount > 0) {
                             val msg = "题库中有 $successCount 道题目"
                             updateNoticeText(msg)
-                            android.widget.Toast.makeText(this@FloatingService, msg, android.widget.Toast.LENGTH_LONG).show()
+//                            android.widget.Toast.makeText(this@FloatingService, msg, android.widget.Toast.LENGTH_LONG).show()
                         } else {
                             val errorMsg = "❌ 导入失败：未识别到合法的题库格式。"
                             updateNoticeText(errorMsg)
@@ -270,37 +267,6 @@ class FloatingService : Service() {
                 updateNoticeText(failMsg)
             }
         }
-    }
-
-    // 🌟 将外部共享过来的临时 URI 深度拷贝到本地私有目录，彻底摆脱外部权限枷锁
-    private fun saveUriToPrivateStorage(uri: Uri): Uri? {
-        try {
-            val inputStream: InputStream? = contentResolver.openInputStream(uri)
-            if (inputStream != null) {
-                // 在本 App 的私有沙盒内建立一个固定命名的题库缓存文件
-                val cacheFile = File(filesDir, "current_tiku_bank.db")
-
-                // 如果之前有老题库，直接覆盖它
-                if (cacheFile.exists()) { cacheFile.delete() }
-
-                val outputStream = FileOutputStream(cacheFile)
-                val buffer = ByteArray(4 * 1024) // 4KB 缓冲区
-                var bytesRead: Int
-                while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                    outputStream.write(buffer, 0, bytesRead)
-                }
-
-                outputStream.flush()
-                outputStream.close()
-                inputStream.close()
-
-                // 返回我们自己沙盒文件的安全 Uri
-                return cacheFile.toUri()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        return null
     }
 
     private var resultTextView: TextView? = null
@@ -399,9 +365,7 @@ class FloatingService : Service() {
                     text = ""
                     // 眼睛变绿
                     setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.GREEN)
-                    }
+                    compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.GREEN)
 
                     // 🌟 核心魔法：将悬浮窗最外层的根布局背景直接扒光，变成 100% 纯透明！
                     // 这样原本多余的方块底色背景就彻底看不见了
@@ -414,15 +378,6 @@ class FloatingService : Service() {
                     closeButton.visibility = View.VISIBLE
 
                     text = ""
-                    // 眼睛恢复白色
-//                    setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_view, 0, 0, 0)
-//                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-//                        compoundDrawableTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-//                    }
-//
-//                    // 🌟 核心恢复：把悬浮窗原本的底色重新穿回来
-//
-//                    floatingView?.setBackgroundColor("#CC000000".toColorInt())
 
                     applyCustomColors()
                 }
@@ -467,13 +422,6 @@ class FloatingService : Service() {
                 resultTextView?.text = "截图失败，请重试"
             }
         }
-
-//        val params = LinearLayout.LayoutParams(
-//            LinearLayout.LayoutParams.WRAP_CONTENT,
-//            LinearLayout.LayoutParams.WRAP_CONTENT
-//        ).apply {
-//            setMargins(10, 0, 10, 0)
-//        }
 
         buttonBar.addView(searchButton, params)
         buttonBar.addView(toggleButton, params)
@@ -651,7 +599,7 @@ class FloatingService : Service() {
             // 未找到题目的普通文本保持原样
             resultTextView?.text = "🔍 未能在题库中找到高度相似的题目\n\n" +
                     "💡 请确保悬浮窗未遮挡完整题干。\n" +
-                    "(📸 识别到: ${if(ocrText.length > 20) ocrText.take(20)+"..." else ocrText})"
+                    "(识别到: ${if(ocrText.length > 20) ocrText.take(20)+"..." else ocrText})"
         }
     }
 
